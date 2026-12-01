@@ -130,6 +130,45 @@ cases:
     input: real = test が作った script (node で動く) を path で宣言 / echo・exit 3・stdin の cat・env の出力・unset / 宣言に無い名前 / signal の abort。mock = 結果を決める関数
     expect: real と mock で 同じ結果。0 以外の exit は 結果。宣言に無い名前は reject。mock の calls に stdin・env・unset が残る。
 
+  - id: TC-OUT-SSHCERT-OPENSSH
+    requirement: REQ-OUT-SSHCERT
+    behavior: SignUserCert の出す証明書が 同じ入力と同じ nonce の ssh-keygen -s の証明書と byte で一致し ParseCert が ssh-keygen の証明書を読む。PublicKeyLine が ssh-keygen -y の行と一致する。
+    input: >
+      test の中の固定の seed の CA と user の鍵 / ssh-keygen が出した証明書 (testdata) 3 つ =
+      force-command・source-address・extensions なし (-O clear) / 既定の 5 つの extensions と verify-required / 期限なし (-V なし)。
+      ssh-keygen の証明書から nonce を取り出し 同じ値を読み手として渡す。testdata は go test -run TestSSHCertGolden -args -regen で作り直す (ssh-keygen を test が作った dir の鍵で起こす)。
+    mocks: 読み手 = 取り出した nonce の byte 列 (乱数を使わない)
+    expect: >
+      byte で一致する。ParseCert の KeyID・Principals・ValidAfter・ValidBefore・Serial・CriticalOptions・Extensions・CAKey が ssh-keygen に渡した値と一致する。
+      期限なしは ValidForever = true。
+
+  - id: TC-OUT-SSHCERT-DETERMINISTIC
+    requirement: REQ-OUT-SSHCERT
+    behavior: mock の Random を渡した SignUserCert は 種で出力が決まり 時計を読まない。nonce を 32 byte 読む。Random の誤りは ErrRandom で包む。
+    input: 同じ種の mock の Random 2 つ / 違う種 / WithErr の mock
+    expect: 同じ種は同じ証明書。違う種は違う証明書 (どちらも ParseCert で読める)。mock の記録は Read 32 の 1 回。WithErr は ErrRandom と その誤りの両方に errors.Is で当たる。
+
+  - id: TC-OUT-SSHCERT-OPTIONS
+    requirement: REQ-OUT-SSHCERT
+    behavior: 指定の誤りを ErrInvalidOptions で返し 鍵と証明書の誤りを それぞれの誤りで返す。誤りの文に値を載せない。
+    input: >
+      KeyID が空 / Principals が無い・空の文字・重複 / ValidAfter か ValidBefore が zero / ValidBefore が ValidAfter 以前 / ValidAfter の Unix 秒が負 /
+      知らない critical option・空の force-command・読めない source-address・値の在る verify-required / 空の extension の名前 /
+      ecdsa の鍵の行 / 壊れた鍵の行 / 長さの違う CA の鍵・公開鍵の部分を書き換えた CA の鍵
+    expect: >
+      指定は ErrInvalidOptions、ecdsa は ErrUnsupportedKeyType、壊れた行は ErrMalformed、CA は ErrInvalidCAKey。
+      どの誤りの文にも 渡した key id・principal・force-command・source-address の値と 鍵の base64 が現れない。
+
+  - id: TC-OUT-SSHCERT-PARSE-REJECT
+    requirement: REQ-OUT-SSHCERT
+    behavior: ParseCert は 書き換えた・形の違う・host の 証明書を 読まず 名乗った誤りで返す。誤りの文に値を載せない。
+    input: >
+      署名の対象の 1 byte を書き換えた証明書 / 署名の後ろに byte を足した証明書 (署名は合う) / extensions の名前の順を乱した証明書 (署名し直す) /
+      ssh-keygen -h の host 証明書 (testdata) / 証明書でない鍵の行 / base64 でない行 / 空の行
+    expect: >
+      書き換えは ErrBadSignature。余りと順の乱れと base64 でない・空 は ErrMalformed。host は ErrNotUserCert。鍵の行は ErrUnsupportedKeyType か ErrMalformed。
+      誤りの文に 証明書の base64 が現れない。
+
   - id: TC-OUT-NO-TOOL-NAME
     requirement: REQ-OUT-NO-TOOL-NAME
     behavior: Go の部品は 特定のツールの名前の口を持たず git の program を起こさない (requires_git_worktree は .git を探して確かめる)。

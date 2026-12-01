@@ -300,3 +300,13 @@ exit = 0 違反なし / 1 違反あり / 3 読めない (判定不能)。
 - docs: enforcement.md §4.1 に上の形を書いた。
 - 利用する側がやる事: platform_dir = "" の repo は adapter_dirs の各 dir の直下が 命名と 3 file の規則に合う事を確かめる (合わなければ check が 1 になる)。
 
+
+## go/v0.17.0 (2026-12-02)
+
+- go: package `github.com/aimglow/outside/go/sshcert` を足した。SSH の user 証明書 (ssh-ed25519-cert-v01@openssh.com) を 標準の crypto/ed25519 だけで 署名し 読む (golang.org/x/crypto を持たない)。ccark #10152 の頼み。
+  - `SignUserCert(ca ed25519.PrivateKey, pub []byte, opt Options, rnd io.Reader) ([]byte, error)`: pub (authorized_keys の 1 行) に user 証明書を署名し authorized_keys の 1 行 (comment と改行なし) で返す。時刻 (ValidAfter・ValidBefore) と Serial は 呼び手が渡す (時計を読まない)。nonce は rnd から 32 byte 読む = 口の Random を渡す (mock の Random なら 出力の byte が決まる)。Principals は 1 つ以上・期間は 両方必須 (無期限は作らない)。CriticalOptions は force-command・source-address・verify-required だけ。Extensions は 書いた物だけ (既定は 空)。
+  - `ParseCert(line []byte) (Cert, error)`: 中の CA の鍵で署名を確かめ KeyID・Principals・ValidAfter・ValidBefore (ValidForever)・Serial・CriticalOptions・Extensions・Key・CAKey を返す。時刻の範囲と CA を信じてよいかは 呼び手が確かめる (CAKey を 自分の CA の公開鍵と比べる)。
+  - `PublicKeyLine(pub ed25519.PublicKey) []byte`: CA の公開鍵を TrustedUserCAKeys に置く 1 行にする。
+  - 誤りは ErrInvalidOptions・ErrMalformed・ErrUnsupportedKeyType・ErrNotUserCert・ErrBadSignature・ErrInvalidCAKey・ErrRandom (errors.Is で引く)。誤りの文に 鍵・証明書・principal・key id・option の値を載せない。
+  - 確かめ: 同じ入力と同じ nonce なら ssh-keygen -s の証明書と byte で一致する (testdata は ssh-keygen が出した物。TC-OUT-SSHCERT-OPENSSH)。
+- 利用する側がやる事: 足すだけ。CA の秘密鍵は arksec の seed から `ed25519.NewKeyFromSeed` で作って渡す。
