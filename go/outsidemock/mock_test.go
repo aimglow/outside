@@ -262,9 +262,9 @@ func TestFSMock_TreeDeclaration(t *testing.T) {
 	}
 }
 
-// TC-OUT-SYSINFO-MOCK: 渡した値だけを返す。渡していない Hostname・HomeDir は 誤り、Pid は 0、IsTTY は false。
+// TC-OUT-SYSINFO-MOCK: 渡した値だけを返す。渡していない Hostname・HomeDir・ConfigDir・CacheDir・Getwd・Executable は 誤り、Pid は 0、IsTTY は false。
 func TestSysInfoMock_TC_OUT_SYSINFO_MOCK(t *testing.T) {
-	s := outsidemock.NewSysInfo(outsidemock.SysInfoValues{Hostname: "host-a", HomeDir: "/home/a", ConfigDir: "/home/a/.config", CacheDir: "/home/a/.cache", Getwd: "/work/a", Pid: 4242, Ppid: 1, IsTTY: true})
+	s := outsidemock.NewSysInfo(outsidemock.SysInfoValues{Hostname: "host-a", HomeDir: "/home/a", ConfigDir: "/home/a/.config", CacheDir: "/home/a/.cache", Getwd: "/work/a", Executable: "/opt/bin/self", Pid: 4242, Ppid: 1, IsTTY: true})
 	if got, err := s.Hostname(); err != nil || got != "host-a" {
 		t.Errorf("Hostname = %q, %v", got, err)
 	}
@@ -276,6 +276,7 @@ func TestSysInfoMock_TC_OUT_SYSINFO_MOCK(t *testing.T) {
 		want string
 	}{
 		"ConfigDir": {s.ConfigDir, "/home/a/.config"}, "CacheDir": {s.CacheDir, "/home/a/.cache"}, "Getwd": {s.Getwd, "/work/a"},
+		"Executable": {s.Executable, "/opt/bin/self"},
 	} {
 		if got, err := tc.get(); err != nil || got != tc.want {
 			t.Errorf("%s = %q, %v (want %q)", name, got, err, tc.want)
@@ -294,7 +295,7 @@ func TestSysInfoMock_TC_OUT_SYSINFO_MOCK(t *testing.T) {
 	for _, c := range s.Calls() {
 		gotMethods[c.Method]++
 	}
-	for _, m := range []string{"Hostname", "HomeDir", "ConfigDir", "CacheDir", "Getwd", "Pid", "Ppid", "IsTTY"} {
+	for _, m := range []string{"Hostname", "HomeDir", "ConfigDir", "CacheDir", "Getwd", "Executable", "Pid", "Ppid", "IsTTY"} {
 		if gotMethods[m] != 1 {
 			t.Errorf("%s の記録 = %d 回 (want 1)", m, gotMethods[m])
 		}
@@ -308,7 +309,7 @@ func TestSysInfoMock_TC_OUT_SYSINFO_MOCK(t *testing.T) {
 	if got, err := empty.HomeDir(); err == nil {
 		t.Errorf("渡していない HomeDir が通った: %q", got)
 	}
-	for name, get := range map[string]func() (string, error){"ConfigDir": empty.ConfigDir, "CacheDir": empty.CacheDir, "Getwd": empty.Getwd} {
+	for name, get := range map[string]func() (string, error){"ConfigDir": empty.ConfigDir, "CacheDir": empty.CacheDir, "Getwd": empty.Getwd, "Executable": empty.Executable} {
 		if got, err := get(); err == nil {
 			t.Errorf("渡していない %s が通った: %q", name, got)
 		}

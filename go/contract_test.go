@@ -57,6 +57,18 @@ func helperMain(args []string) {
 		code, _ := strconv.Atoi(args[2])
 		os.Stdout.Write(bytes.Repeat([]byte("x"), n))
 		os.Exit(code)
+	case "both":
+		// both <stdout> <stderr> <exit>: 標準出力と標準誤りに書いて exit で終わる。
+		os.Stdout.WriteString(args[1])
+		os.Stderr.WriteString(args[2])
+		code, _ := strconv.Atoi(args[3])
+		os.Exit(code)
+	case "mark":
+		// mark <path>: 起こされた印として path に file を作る。
+		if err := os.WriteFile(args[1], []byte("started"), 0o644); err != nil {
+			os.Exit(65)
+		}
+		os.Exit(0)
 	case "getenv":
 		if v, ok := os.LookupEnv(args[1]); ok {
 			fmt.Print("set:" + v)
@@ -294,7 +306,7 @@ func sysInfoContract(t *testing.T, s outside.SysInfo) {
 		t.Error("Hostname が 誤り無しで 空を返した")
 	}
 	for name, get := range map[string]func() (string, error){
-		"HomeDir": s.HomeDir, "ConfigDir": s.ConfigDir, "CacheDir": s.CacheDir, "Getwd": s.Getwd,
+		"HomeDir": s.HomeDir, "ConfigDir": s.ConfigDir, "CacheDir": s.CacheDir, "Getwd": s.Getwd, "Executable": s.Executable,
 	} {
 		if v, err := get(); err == nil && v == "" {
 			t.Errorf("%s が 誤り無しで 空を返した", name)
@@ -313,6 +325,14 @@ func TestContract_TC_OUT_CONTRACT_SysInfo(t *testing.T) {
 	t.Run("real", func(t *testing.T) {
 		// 機体の値は 中身を比べない (機体ごとに違う)。契約の形だけを見る。
 		sysInfoContract(t, outside.NewSysInfo())
+		// Executable は この test の実行 file = 在る file。
+		exe, err := outside.NewSysInfo().Executable()
+		if err != nil {
+			t.Fatalf("Executable = %v", err)
+		}
+		if st, err := os.Stat(exe); err != nil || st.IsDir() {
+			t.Errorf("Executable = %s が file として在らない: %v", exe, err)
+		}
 	})
 	t.Run("mock", func(t *testing.T) {
 		s := outsidemock.NewSysInfo(outsidemock.SysInfoValues{Hostname: "host-a", HomeDir: "/home/a", Pid: 4242})

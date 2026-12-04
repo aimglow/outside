@@ -2,6 +2,7 @@ package outsidemock
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"sync"
@@ -21,7 +22,7 @@ type Proc struct {
 	cmds     []outside.Cmd
 }
 
-// Cmds は 起こされた Cmd を 起こされた順に返す (Stdin・Env・Unset・Dir・KillGroup・KillGrace まで test から読める)。
+// Cmds は 起こされた Cmd を 起こされた順に返す (Stdin・Env・Unset・Dir・KillGroup・KillGrace・Stdout・Stderr まで test から読める)。
 func (p *Proc) Cmds() []outside.Cmd {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -107,6 +108,9 @@ func (p *Proc) Run(ctx context.Context, cmd outside.Cmd) (outside.Result, error)
 	if cmd.StdoutLimit < 0 {
 		return outside.Result{}, fmt.Errorf("outsidemock: StdoutLimit が負 (%d)", cmd.StdoutLimit)
 	}
+	if cmd.Stdout != nil && cmd.StdoutLimit > 0 {
+		return outside.Result{}, errors.New("outsidemock: Stdout の writer と StdoutLimit は 一緒に渡せない")
+	}
 	if err := ctx.Err(); err != nil {
 		return outside.Result{Killed: true}, err
 	}
@@ -115,11 +119,38 @@ func (p *Proc) Run(ctx context.Context, cmd outside.Cmd) (outside.Result, error)
 	}
 	res, err := fn(ctx, cmd)
 	res = limitStdout(res, cmd.StdoutLimit)
+	res, werr := streamOutput(res, cmd)
+	if werr != nil && err == nil {
+		err = werr
+	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		res.Killed = true
 		return res, ctxErr
 	}
 	return res, err
+}
+
+// streamOutput は real と同じく Cmd.Stdout・Cmd.Stderr の writer へ 決めた出力を書き Result では 空にする。
+// Write の誤りは 返す (real は 子の出力を写す途中の誤りを Run の誤りにする)。
+func streamOutput(res outside.Result, cmd outside.Cmd) (outside.Result, error) {
+	var errs []error
+	if cmd.Stdout != nil {
+		if len(res.Stdout) > 0 {
+			if _, err := cmd.Stdout.Write(res.Stdout); err != nil {
+				errs = append(errs, fmt.Errorf("outsidemock: Stdout の writer: %w", err))
+			}
+		}
+		res.Stdout = nil
+	}
+	if cmd.Stderr != nil {
+		if len(res.Stderr) > 0 {
+			if _, err := cmd.Stderr.Write(res.Stderr); err != nil {
+				errs = append(errs, fmt.Errorf("outsidemock: Stderr の writer: %w", err))
+			}
+		}
+		res.Stderr = nil
+	}
+	return res, errors.Join(errs...)
 }
 
 // limitStdout は real と同じく Stdout を 先頭の limit bytes までにし 切った事を StdoutTruncated で名乗る (0 は 上限なし)。

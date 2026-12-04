@@ -47,10 +47,33 @@ func (t realTicker) Stop()               { t.t.Stop() }
 
 type realEnv struct{}
 
-// NewEnv は process の環境変数を読む口を返す。
+// NewEnv は process の環境変数を読み 置き 外す口を返す。
 func NewEnv() Env { return realEnv{} }
 
 func (realEnv) Lookup(name string) (string, bool) { return os.LookupEnv(name) }
+
+func (realEnv) Set(name, value string) error {
+	if err := rule.EnvName(name); err != nil {
+		return err
+	}
+	if err := rule.EnvValue(value); err != nil {
+		return err
+	}
+	if err := os.Setenv(name, value); err != nil {
+		return fmt.Errorf("outside: 環境変数 %s を置けない: %w", name, err)
+	}
+	return nil
+}
+
+func (realEnv) Unset(name string) error {
+	if err := rule.EnvName(name); err != nil {
+		return err
+	}
+	if err := os.Unsetenv(name); err != nil {
+		return fmt.Errorf("outside: 環境変数 %s を外せない: %w", name, err)
+	}
+	return nil
+}
 
 // realFS は root を根とする FS。filePerm・dirPerm は この FS が新しく作る file と dir の権限
 // (umask に依らず この値になるよう 作った物にだけ Chmod を当てる。既に在る物の権限は変えない)。
@@ -461,6 +484,11 @@ func (realSysInfo) Getwd() (string, error) {
 	return nonEmpty("作業 dir", v, err)
 }
 
+func (realSysInfo) Executable() (string, error) {
+	v, err := os.Executable()
+	return nonEmpty("この process の実行 file", v, err)
+}
+
 func (realSysInfo) Pid() int { return os.Getpid() }
 
 func (realSysInfo) Ppid() int { return os.Getppid() }
@@ -561,8 +589,8 @@ func (p realProc) Run(ctx context.Context, c Cmd) (Result, error) {
 	if !ok {
 		return Result{}, fmt.Errorf("%w: %s", ErrUndeclaredProgram, c.Name)
 	}
-	if c.StdoutLimit < 0 {
-		return Result{}, fmt.Errorf("outside: StdoutLimit が負 (%d)", c.StdoutLimit)
+	if err := checkOutput(c); err != nil {
+		return Result{}, err
 	}
 	if file == "" {
 		found, err := exec.LookPath(c.Name)
@@ -580,6 +608,12 @@ func (p realProc) Run(ctx context.Context, c Cmd) (Result, error) {
 	var stderr bytes.Buffer
 	stdout := &limitBuffer{limit: c.StdoutLimit}
 	cmd.Stdout, cmd.Stderr = stdout, &stderr
+	if c.Stdout != nil {
+		cmd.Stdout = c.Stdout
+	}
+	if c.Stderr != nil {
+		cmd.Stderr = c.Stderr
+	}
 	// stop は ctx の終わりで 止めに入ったかを持つ (exec の Cancel は 別の goroutine から呼ばれる)。
 	stop := &procStop{}
 	var group *killGroup
@@ -624,6 +658,17 @@ func (p realProc) Run(ctx context.Context, c Cmd) (Result, error) {
 		return res, fmt.Errorf("outside: program %s: %w", c.Name, err)
 	}
 	return res, nil
+}
+
+// checkOutput は 子を起こす前に Cmd の出力の指定を確かめる (real と mock で同じ誤り)。
+func checkOutput(c Cmd) error {
+	if c.StdoutLimit < 0 {
+		return fmt.Errorf("outside: StdoutLimit が負 (%d)", c.StdoutLimit)
+	}
+	if c.Stdout != nil && c.StdoutLimit > 0 {
+		return errors.New("outside: Stdout の writer と StdoutLimit は 一緒に渡せない")
+	}
+	return nil
 }
 
 // procStop は ctx の終わりで 止めに入った (signal を送った) かを持つ。

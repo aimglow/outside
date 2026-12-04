@@ -15,6 +15,8 @@ import (
 var (
 	// ErrOutsideRoot は 宣言した根の外の path を指した時の誤り。
 	ErrOutsideRoot = rule.ErrOutsideRoot
+	// ErrUndeclaredEnv は 宣言に無い環境変数を置こう・外そうとした時の誤り。
+	ErrUndeclaredEnv = errors.New("outside: 宣言に無い環境変数")
 	// ErrUndeclaredProgram は 宣言に無い program を起こそうとした時の誤り。
 	ErrUndeclaredProgram = errors.New("outside: 宣言に無い program")
 	// ErrNoWorkdirRoot は 作業場の置き場が 宣言されていないか 在らない時の誤り。
@@ -53,9 +55,15 @@ type Ticker interface {
 	Stop()
 }
 
-// Env は 環境変数を名前で読む。無い名前は ok=false。
+// Env は 環境変数を名前で読む。この process の環境変数を名前で置く・外す。全部の一覧は持たない。
 type Env interface {
+	// Lookup は name の値を返す。無い名前は ok=false。
 	Lookup(name string) (value string, ok bool)
+	// Set は この process の環境変数 name を value にする。以後の Lookup と 以後に起こす子 process に効く (process 全体に効く)。
+	// 名前が空・= か NUL を含む・値が NUL を含む時は 誤り (置かない)。
+	Set(name, value string) error
+	// Unset は この process の環境変数 name を外す。無い名前も 誤りでない。名前が空・= か NUL を含む時は 誤り。
+	Unset(name string) error
 }
 
 // DirEntry は ReadDir の 1 件。
@@ -123,6 +131,9 @@ type SysInfo interface {
 	CacheDir() (string, error)
 	// Getwd は process の今の作業 dir を返す。引けなければ 誤り。
 	Getwd() (string, error)
+	// Executable は この process の実行 file の path (os.Executable) を返す。引けなければ 誤り。
+	// この process 自身を子として起こす時は この path を Proc の宣言に渡す。
+	Executable() (string, error)
 	// Pid は この process の番号を返す。
 	Pid() int
 	// Ppid は 親の process の番号を返す。
@@ -167,6 +178,13 @@ type Cmd struct {
 	KillGroup bool
 	// KillGrace は KillGroup の SIGTERM から SIGKILL までの猶予。0 以下は 5s。
 	KillGrace time.Duration
+	// Stdout が nil でなければ 子の標準出力は 出た順に ここへ流れ Result.Stdout は 空。Run は 子が終わり 出力を渡し終えてから戻る
+	// (読みながら待つ時は Run を goroutine で呼び io.Pipe 等の先を読む。writer が止まると 子も書けずに止まる)。
+	// Write の誤りは Run の誤りになる。StdoutLimit (0 より大) と一緒に渡すのは 誤り (子を起こさない)。
+	Stdout io.Writer
+	// Stderr が nil でなければ 子の標準誤りは 出た順に ここへ流れ Result.Stderr は 空。
+	// Stdout と同じ writer を渡せば その Write を 同時に 2 つ呼ばない。
+	Stderr io.Writer
 }
 
 // defaultKillGrace は Cmd.KillGrace が 0 以下の時の猶予。
@@ -188,6 +206,7 @@ type Proc interface {
 	Run(ctx context.Context, cmd Cmd) (Result, error)
 	// LookPath は 宣言した program の 実行 file の path を返す。宣言に無い名前は ErrUndeclaredProgram、
 	// 宣言に在っても 実行 file が見つからなければ errors.Is(err, exec.ErrNotFound) の誤り。
+	// この process 自身の実行 file を起こす時は SysInfo.Executable() の path を NewProc の宣言に渡す。
 	LookPath(name string) (string, error)
 }
 

@@ -34,6 +34,25 @@ func WorkdirName(name string) error {
 	return nil
 }
 
+// EnvName は 環境変数の名前を確かめる。空・= か NUL を含む名前は 誤り (誤りの文に 名前を載せない)。
+func EnvName(name string) error {
+	if name == "" {
+		return errors.New("outside: 環境変数の名前が空")
+	}
+	if strings.ContainsAny(name, "=\x00") {
+		return errors.New("outside: 環境変数の名前が = か NUL を含む")
+	}
+	return nil
+}
+
+// EnvValue は 環境変数の値を確かめる。NUL を含む値は 誤り (誤りの文に 値を載せない)。
+func EnvValue(value string) error {
+	if strings.Contains(value, "\x00") {
+		return errors.New("outside: 環境変数の値が NUL を含む")
+	}
+	return nil
+}
+
 // Within は 整えた相対 path p が dir そのものか その下に在るかを返す。dir が "." なら 全て。
 func Within(p, dir string) bool {
 	return dir == "." || p == dir || strings.HasPrefix(p, dir+"/")

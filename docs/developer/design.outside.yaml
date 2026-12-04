@@ -129,10 +129,16 @@ ports:
         決めた時刻から始まり Advance で進む。Sleep は 実時間を待たず 時刻を進める。
         Advance・Sleep で期限を過ぎた Timer・Ticker・After を 期限の順に発火する (channel に その期限の時刻を送る)。Ticker は 過ぎた回数だけ発火を試みる。
     - name: Env
-      does: 環境変数を名前で読む。
-      methods: [Lookup]
-      rule: 全部の一覧 (Environ) は持たない (宣言した名前だけを読ませる絞りを迂回させない)。子 process は Proc が 親の環境に Cmd.Env を足して受ける。
-      mock: 渡した表だけを返す。表に無い名前は 無い と返す。
+      does: 環境変数を名前で読む。この process の環境変数を名前で置く・外す。
+      methods: [Lookup, Set, Unset]
+      rule: >
+        全部の一覧 (Environ) は持たない (宣言した名前だけを読ませる絞りを迂回させない)。子 process は Proc が 親の環境から Cmd.Unset を外し Cmd.Env を足して受ける
+        (子へ渡す環境を組み替える時は 一覧を読まず Lookup で要る名前を読み Cmd.Env・Cmd.Unset で渡す)。
+        Set(name, value) は この process の環境変数を置き 以後の Lookup と 以後に起こす子 process に効く。Unset(name) は 外す (無い名前も 誤りでない)。
+        元へ戻す時は 先に Lookup で値と在るかを読み Set か Unset で戻す。process 全体に効く (並行に動く処理からも見える)。
+        名前が空・= か NUL を含む・値が NUL を含む Set は 誤り (置かない)。名前が空・= か NUL を含む Unset は 誤り。
+        RunTool の渡す Env は 宣言 (env) に在る名前だけを置き・外せる。宣言に無い名前の Set・Unset は ErrUndeclaredEnv (置かない・外さない)。
+      mock: 渡した表だけを返す。表に無い名前は 無い と返す。Set・Unset は その表を書き換える (機体の環境変数は 読まず 変えない)。名前と値の誤りは real と同じ。
     - name: FS
       does: 宣言した根の下の file を読む・書く・一覧する。
       methods: [ReadFile, WriteFile, ReadDir, Stat, Remove, Open, AppendFile, MkdirAll, Lstat, Rename, RemoveAll, Symlink, Readlink]
@@ -161,19 +167,24 @@ ports:
         0 は 上限なし。負の値は 誤り (子を起こさない)。memory は 上限までに収まる (巨大な出力の先頭だけを読む時に使う)。
         子の環境変数 = 親の環境変数から Cmd.Unset の名を外し Cmd.Env を足した物 (Unset を先に当てる = Env で同じ名を足せば Env が効く)。外の program の向き先を変える変数を 子へ継がせない時に使う。
         tool-environment に無い program は 誤り。LookPath(name) は 宣言した program の 実行 file の path を返す (宣言に無い名前は 誤り)。Cmd の Stdin は 子 process の標準入力に渡す (秘密を disk にも argv にも載せずに渡す)。
-      mock: 起こされた Cmd (引数・Stdin・Env・Unset・Dir・KillGroup・KillGrace) を記録し (親の環境変数は読まない) 決めた結果を返す。ctx を受ける関数を宣言でき ctx が終わった時は Killed = true と ctx の誤りを返す (実の process・実時間を使わない)。LookPath は 渡した path を返す (渡していない名前は 見つからない誤り)。
+        Cmd.Stdout・Cmd.Stderr (io.Writer) が在れば 子の その出力は 出た順に その writer へ流れ Result の Stdout・Stderr は 空。Run は 子が終わり 出力を writer へ渡し終えてから戻る
+        (出力を読みながら待つ時は Run を goroutine で呼び writer の先 (io.Pipe 等) を読む。writer が止まると 子も書けずに止まる)。writer の誤りは Run の誤りになる。
+        同じ writer を Stdout・Stderr に渡せば その Write を 同時に 2 つ呼ばない。Cmd.Stdout と StdoutLimit (0 より大) を 一緒に渡すのは 誤り (子を起こさない)。
+        この process 自身の実行 file を起こす時は SysInfo.Executable() の path を NewProc の宣言 (名前 → path) に渡す (宣言の名前で起こす = 他の program と同じ)。
+      mock: 起こされた Cmd (引数・Stdin・Env・Unset・Dir・KillGroup・KillGrace・Stdout・Stderr) を記録し (親の環境変数は読まない) 決めた結果を返す。
+        Cmd.Stdout・Cmd.Stderr が在れば 決めた結果の Stdout・Stderr を その writer へ書き Result では 空にする (real と同じ形)。ctx を受ける関数を宣言でき ctx が終わった時は Killed = true と ctx の誤りを返す (実の process・実時間を使わない)。LookPath は 渡した path を返す (渡していない名前は 見つからない誤り)。
     - name: Workdir
       does: 宣言した置き場の下に 作業場を作り 終わりに消す。作った作業場を根にした FS を返す。
       methods: [New, Path, Cleanup, FS]
       rule: FS は この口が作った作業場にだけ返す。
       mock: memory の上の木。FS も memory の上。
     - name: SysInfo
-      does: 動いている機体と process の値を返す (host の名前・home の dir・process の番号・標準入力が端末か)。
-      methods: [Hostname, HomeDir, ConfigDir, CacheDir, Getwd, Pid, Ppid, IsTTY]
+      does: 動いている機体と process の値を返す (host の名前・home の dir・process の番号・この process の実行 file・標準入力が端末か)。
+      methods: [Hostname, HomeDir, ConfigDir, CacheDir, Getwd, Executable, Pid, Ppid, IsTTY]
       rule: >
-        Hostname・HomeDir・ConfigDir (user の設定の置き場)・CacheDir (user の cache の置き場)・Getwd (process の今の作業 dir) は 引けなければ 誤りを返す (空の文字で黙らない)。
+        Hostname・HomeDir・ConfigDir (user の設定の置き場)・CacheDir (user の cache の置き場)・Getwd (process の今の作業 dir)・Executable (この process の実行 file の path) は 引けなければ 誤りを返す (空の文字で黙らない)。
         Ppid は 親の process の番号。lint-go が SysInfo を通せと言って落とす呼び出し (os.Hostname・Getpid・Getppid・Getwd・UserHomeDir・UserConfigDir・UserCacheDir) は 全て この口に受け先を持つ。
-      mock: 渡した値を返す。渡していない値は 誤り (Hostname・HomeDir・ConfigDir・CacheDir・Getwd) か 0・false。
+      mock: 渡した値を返す。渡していない値は 誤り (Hostname・HomeDir・ConfigDir・CacheDir・Getwd・Executable) か 0・false。
     - name: IdGen
       does: 新しい ID を返す。
       methods: [NewID]

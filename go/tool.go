@@ -235,6 +235,22 @@ func (e limitEnv) Lookup(name string) (string, bool) {
 	return e.inner.Lookup(name)
 }
 
+// Set は 宣言した名前だけを置かせる。宣言に無い名前は ErrUndeclaredEnv (置かない)。
+func (e limitEnv) Set(name, value string) error {
+	if !e.names[name] {
+		return fmt.Errorf("%w: %s", ErrUndeclaredEnv, name)
+	}
+	return e.inner.Set(name, value)
+}
+
+// Unset は 宣言した名前だけを外させる。宣言に無い名前は ErrUndeclaredEnv (外さない)。
+func (e limitEnv) Unset(name string) error {
+	if !e.names[name] {
+		return fmt.Errorf("%w: %s", ErrUndeclaredEnv, name)
+	}
+	return e.inner.Unset(name)
+}
+
 // limitFS は 宣言した根の下だけを触らせる。
 type limitFS struct {
 	inner FS

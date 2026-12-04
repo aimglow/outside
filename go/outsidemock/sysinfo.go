@@ -8,13 +8,14 @@ type SysInfoValues struct {
 	Hostname string
 	// HomeDir が空なら HomeDir は 誤り。
 	HomeDir string
-	// ConfigDir・CacheDir・Getwd が空なら それぞれ 誤り。
-	ConfigDir string
-	CacheDir  string
-	Getwd     string
-	Pid       int
-	Ppid      int
-	IsTTY     bool
+	// ConfigDir・CacheDir・Getwd・Executable が空なら それぞれ 誤り。
+	ConfigDir  string
+	CacheDir   string
+	Getwd      string
+	Executable string
+	Pid        int
+	Ppid       int
+	IsTTY      bool
 }
 
 // SysInfo は 渡した値を返す mock。機体と process の値を読まない。
@@ -64,6 +65,14 @@ func (s *SysInfo) Getwd() (string, error) {
 		return "", fmt.Errorf("outsidemock: 作業 dir が宣言されていない")
 	}
 	return s.v.Getwd, nil
+}
+
+func (s *SysInfo) Executable() (string, error) {
+	s.record("Executable")
+	if s.v.Executable == "" {
+		return "", fmt.Errorf("outsidemock: この process の実行 file が宣言されていない")
+	}
+	return s.v.Executable, nil
 }
 
 func (s *SysInfo) Ppid() int {

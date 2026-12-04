@@ -80,6 +80,30 @@ cases:
     input: 宣言の programs・引く名前 (real は test が作った実行 file を path で宣言)
     expect: 宣言に在る名前は path。無い名前は ErrUndeclaredProgram。mock は 渡した path。
 
+  - id: TC-OUT-PROC-STREAM
+    requirement: REQ-OUT-CONTRACT
+    behavior: >
+      Cmd.Stdout・Cmd.Stderr の writer へ 子の出力が流れ Result の Stdout・Stderr は 空。Run が戻る前に 出力は全部 writer に届く。
+      writer の誤りは Run の誤り。Cmd.Stdout と StdoutLimit を一緒に渡すと 子を起こさず誤り。
+    input: >
+      real = test の helper が 標準出力と標準誤りに書いて exit 3 / 1 MiB を書く helper と それを読む io.Pipe (Run を goroutine で呼ぶ) /
+      誤りを返す writer / 同じ writer を両方に渡す / Stdout と StdoutLimit。mock = 同じ出力を決めた関数
+    expect: >
+      real と mock で writer の中身・空の Result.Stdout・Result.Stderr・ExitCode 3 が同じ。Pipe の読み手は 1 MiB を読み切り Run は誤り無し。
+      誤りを返す writer は Run が誤り。Stdout と StdoutLimit の組は 子を起こさず誤り (mock は 関数を呼ばない)。
+
+  - id: TC-OUT-ENV-SET
+    requirement: REQ-OUT-CONTRACT
+    behavior: >
+      Env.Set は 以後の Lookup と 以後に起こす子 process に効き Unset は外す (無い名前の Unset は 誤りでない)。名前が空・= か NUL を含む・値が NUL を含む Set は 誤り。
+      RunTool の Env は 宣言に無い名前の Set・Unset を ErrUndeclaredEnv で断る。
+    input: >
+      real = test が自分で決めた名前 (t.Setenv で 終わりに戻る) / Set の後に getenv の helper を起こす / 使えない名前と値。
+      mock = 表を渡した Env / 宣言 env = [A] の RunToolWith に mock の Env
+    expect: >
+      real と mock で Set → Lookup が値・Unset → 無い・使えない名前と値は 誤りで 前の値のまま。real の子は Set の値を受ける。
+      mock は 機体の環境変数を変えない (os.LookupEnv で 変わっていない)。宣言に無い名前の Set・Unset は ErrUndeclaredEnv で mock の表は 変わらない。
+
   - id: TC-OUT-ENV-MOCK
     requirement: REQ-OUT-MOCK
     behavior: mock の Env は 渡した表の値だけを返す。
@@ -95,9 +119,9 @@ cases:
 
   - id: TC-OUT-SYSINFO-MOCK
     requirement: REQ-OUT-MOCK
-    behavior: mock の SysInfo は 渡した値だけを返す。渡していない Hostname・HomeDir・ConfigDir・CacheDir・Getwd は 誤り。
+    behavior: mock の SysInfo は 渡した値だけを返す。渡していない Hostname・HomeDir・ConfigDir・CacheDir・Getwd・Executable は 誤り。
     input: host の名前・home の dir・process の番号・端末か の値 / 何も渡さない mock
-    expect: 返る値が入力に一致する。何も渡さない mock の Hostname・HomeDir・ConfigDir・CacheDir・Getwd は 誤り、Pid・Ppid は 0、IsTTY は false。機体の値は 結果に現れない。
+    expect: 返る値が入力に一致する。何も渡さない mock の Hostname・HomeDir・ConfigDir・CacheDir・Getwd・Executable は 誤り、Pid・Ppid は 0、IsTTY は false。機体の値は 結果に現れない。
 
   - id: TC-OUT-IDGEN-MOCK
     requirement: REQ-OUT-MOCK
@@ -224,7 +248,7 @@ cases:
     requirement: REQ-OUT-CONTRACT
     behavior: 口ごとの契約の test を real と mock の両方に掛け 両方が通る。
     input: 口ごとの契約 (例 Clock = Now は戻らない / FS = 書いた中身が読める・根の外は誤り / Env = 無い名前は 無い /
-      SysInfo = Hostname・HomeDir・ConfigDir・CacheDir・Getwd は 空でない値か 誤り・Pid は 正の数・Ppid は 0 以上 (mock は 渡した値) /
+      SysInfo = Hostname・HomeDir・ConfigDir・CacheDir・Getwd・Executable は 空でない値か 誤り・real の Executable は 在る file・Pid は 正の数・Ppid は 0 以上 (mock は 渡した値) /
       IdGen = 続けて呼んだ ID は 互いに違い 空でない /
       Random = Read は p を全部埋め n=len(p)・誤り無し、続けて読んだ 32 byte は 互いに違う /
       Proc = Stdin が子 process の標準入力に届き 無ければ空 /

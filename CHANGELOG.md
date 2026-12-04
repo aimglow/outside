@@ -310,3 +310,13 @@ exit = 0 違反なし / 1 違反あり / 3 読めない (判定不能)。
   - 誤りは ErrInvalidOptions・ErrMalformed・ErrUnsupportedKeyType・ErrNotUserCert・ErrBadSignature・ErrInvalidCAKey・ErrRandom (errors.Is で引く)。誤りの文に 鍵・証明書・principal・key id・option の値を載せない。
   - 確かめ: 同じ入力と同じ nonce なら ssh-keygen -s の証明書と byte で一致する (testdata は ssh-keygen が出した物。TC-OUT-SSHCERT-OPENSSH)。
 - 利用する側がやる事: 足すだけ。CA の秘密鍵は arksec の seed から `ed25519.NewKeyFromSeed` で作って渡す。
+
+## go/v0.18.0 (2026-12-04)
+
+- go: Env に `Set(name, value string) error`・`Unset(name string) error` を足した。この process の環境変数を置く・外す (以後の Lookup と 以後に起こす子 process に効く。process 全体に効く)。名前が空・= か NUL を含む・値が NUL を含む時は 誤り (置かない。誤りの文に 値を載せない)。無い名前の Unset は 誤りでない。元へ戻す時は 先に Lookup で値と在るかを読み Set か Unset で戻す。ccark #9970 の頼み。
+  - RunTool の渡す Env は 宣言 (env) に在る名前だけを置き・外せる。宣言に無い名前は `ErrUndeclaredEnv` (置かない・外さない)。
+  - mock = `outsidemock.NewEnv` の表を書き換える (機体の環境変数は 読まず 変えない)。記録 (Calls) には 名前だけを載せる。
+  - 全部の一覧 (os.Environ 相当) は 足さない (設計の Env の rule = 宣言した名前だけを読ませる絞りを迂回させない)。子へ渡す環境の組み替えは 一覧を読まず Lookup で要る名前を読み Cmd.Env・Cmd.Unset で渡す。
+- go: Cmd に `Stdout`・`Stderr` (io.Writer) を足した。在れば 子の その出力は 出た順に writer へ流れ Result の Stdout・Stderr は 空。Run は 子が終わり 出力を渡し終えてから戻る (読みながら待つ時は Run を goroutine で呼び io.Pipe 等の先を読む)。writer の誤りは Run の誤り。同じ writer を両方に渡せば その Write を 同時に 2 つ呼ばない。Stdout と StdoutLimit (0 より大) の組は 誤り (子を起こさない)。mock は 決めた結果の Stdout・Stderr を writer へ書き Result では 空にする (real と同じ形)。ccark #9970 の頼み。
+- go: SysInfo に `Executable() (string, error)` を足した (この process の実行 file の path。引けなければ 誤り)。この process 自身を子として起こす時は この path を `NewProc` の宣言 (名前 → path) に渡す。mock = `SysInfoValues.Executable` (空なら 誤り)。ccark #9970 の頼み。
+- 利用する側がやる事: Env・SysInfo を自前で実装している型は 足した method を実装する (outside の real と mock だけなら 不要)。os.Setenv・os.Unsetenv は Set.Env の Set・Unset へ、os.Executable は Set.SysInfo.Executable へ。子の出力を cmd.StdoutPipe で読んでいた所は Cmd.Stdout に io.Pipe の書き手を渡す。

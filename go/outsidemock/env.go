@@ -1,8 +1,15 @@
 package outsidemock
 
-// Env は mock の環境変数。渡した表だけを返す。
+import (
+	"sync"
+
+	"github.com/aimglow/outside/go/internal/rule"
+)
+
+// Env は mock の環境変数。渡した表だけを返し Set・Unset は その表を書き換える (機体の環境変数は 読まず 変えない)。
 type Env struct {
 	recorder
+	mu   sync.Mutex
 	vars map[string]string
 }
 
@@ -17,6 +24,35 @@ func NewEnv(vars map[string]string) *Env {
 
 func (e *Env) Lookup(name string) (string, bool) {
 	e.record("Lookup", name)
+	e.mu.Lock()
+	defer e.mu.Unlock()
 	v, ok := e.vars[name]
 	return v, ok
+}
+
+// Set は 表の name を value にする。名前と値の誤りは real と同じ (置かない)。記録には 名前だけを載せる (値は載せない)。
+func (e *Env) Set(name, value string) error {
+	e.record("Set", name)
+	if err := rule.EnvName(name); err != nil {
+		return err
+	}
+	if err := rule.EnvValue(value); err != nil {
+		return err
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.vars[name] = value
+	return nil
+}
+
+// Unset は 表から name を外す。無い名前も 誤りでない。名前の誤りは real と同じ。
+func (e *Env) Unset(name string) error {
+	e.record("Unset", name)
+	if err := rule.EnvName(name); err != nil {
+		return err
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	delete(e.vars, name)
+	return nil
 }
