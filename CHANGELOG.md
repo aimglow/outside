@@ -320,3 +320,13 @@ exit = 0 違反なし / 1 違反あり / 3 読めない (判定不能)。
 - go: Cmd に `Stdout`・`Stderr` (io.Writer) を足した。在れば 子の その出力は 出た順に writer へ流れ Result の Stdout・Stderr は 空。Run は 子が終わり 出力を渡し終えてから戻る (読みながら待つ時は Run を goroutine で呼び io.Pipe 等の先を読む)。writer の誤りは Run の誤り。同じ writer を両方に渡せば その Write を 同時に 2 つ呼ばない。Stdout と StdoutLimit (0 より大) の組は 誤り (子を起こさない)。mock は 決めた結果の Stdout・Stderr を writer へ書き Result では 空にする (real と同じ形)。ccark #9970 の頼み。
 - go: SysInfo に `Executable() (string, error)` を足した (この process の実行 file の path。引けなければ 誤り)。この process 自身を子として起こす時は この path を `NewProc` の宣言 (名前 → path) に渡す。mock = `SysInfoValues.Executable` (空なら 誤り)。ccark #9970 の頼み。
 - 利用する側がやる事: Env・SysInfo を自前で実装している型は 足した method を実装する (outside の real と mock だけなら 不要)。os.Setenv・os.Unsetenv は Set.Env の Set・Unset へ、os.Executable は Set.SysInfo.Executable へ。子の出力を cmd.StdoutPipe で読んでいた所は Cmd.Stdout に io.Pipe の書き手を渡す。
+
+## go/v0.19.0 (2026-12-09)
+
+- go/sshcert: `MarshalPrivateKey(priv ed25519.PrivateKey, comment string, rnd io.Reader) ([]byte, error)` を足した。秘密鍵を 暗号化しない OpenSSH の秘密鍵の file の中身 (PROTOCOL.key。cipher none・kdf none。BEGIN と END の行・base64 を 70 字ごとに改行) で返す。ssh(1) の -i にそのまま渡せる。ccark #10152 の頼み。
+  - checkint は rnd から 4 byte 読む = 口の Random を渡す (mock の Random なら 出力の byte が決まる)。読めなければ ErrRandom。
+  - 長さの違う鍵・seed と公開鍵の部分が合わない鍵は `ErrInvalidPrivateKey` (足した誤り)。誤りの文に 鍵と comment を載せない。
+  - file は書かない。置き場と権限は 呼び手が 秘密を置く FS (NewPrivateFS = 0600) で決める。
+  - 確かめ: 同じ鍵・comment・checkint なら ssh-keygen -p が書き直した file と byte で一致し、ssh-keygen -y が読んで PublicKeyLine と comment の行を出す (TC-OUT-SSHCERT-PRIVKEY。testdata は checkint と sha256 と -y の行だけ = 秘密鍵の file を repo に置かない)。
+- go/sshcert: ErrRandom の文を「乱数 (nonce・checkint) を読めない」にした (errors.Is の当たり方は変えない)。
+- 利用する側がやる事: 足すだけ。

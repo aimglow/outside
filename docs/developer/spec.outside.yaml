@@ -193,6 +193,24 @@ cases:
       書き換えは ErrBadSignature。余りと順の乱れと base64 でない・空 は ErrMalformed。host は ErrNotUserCert。鍵の行は ErrUnsupportedKeyType か ErrMalformed。
       誤りの文に 証明書の base64 が現れない。
 
+  - id: TC-OUT-SSHCERT-PRIVKEY
+    requirement: REQ-OUT-SSHCERT
+    behavior: >
+      MarshalPrivateKey の出す file が 同じ鍵・comment・checkint で ssh-keygen が書き直した file と byte で一致し、
+      ssh-keygen -y が読んで PublicKeyLine と comment の行を出す。checkint を 4 byte 読み 時計を読まない。鍵の誤りと Random の誤りを名乗る。誤りの文に値を載せない。
+    input: >
+      test の中の固定の seed の user の鍵と comment / ssh-keygen の出力から作った testdata 2 つ =
+      user-key.golden (ssh-keygen -p -N '' が書き直した file の checkint と その file の sha256。秘密鍵の file 自身は repo に置かない) /
+      user-key.pub (MarshalPrivateKey の file への ssh-keygen -y の行)。
+      testdata は go test -run TestSSHCertGolden -args -regen で作り直す。
+      誤りの入力 = 長さの違う鍵・公開鍵の部分を書き換えた鍵・WithErr の mock の Random・4 byte に足りない読み手。
+    mocks: 読み手 = golden の checkint の byte 列 / 同じ種と違う種の mock の Random
+    expect: >
+      sha256 が一致する。ssh-keygen -y の行 = PublicKeyLine と comment。BEGIN と END の行で囲まれ base64 の行が 70 字以下。
+      同じ種は同じ file・違う種は違う file。mock の記録は Read 4 の 1 回。
+      鍵の誤りは ErrInvalidPrivateKey、Random の誤りは ErrRandom と その誤りの両方に errors.Is で当たり 足りない読み手も ErrRandom。
+      どの誤りの文にも 鍵の byte の base64 と comment が現れない。
+
   - id: TC-OUT-NO-TOOL-NAME
     requirement: REQ-OUT-NO-TOOL-NAME
     behavior: Go の部品は 特定のツールの名前の口を持たず git の program を起こさない (requires_git_worktree は .git を探して確かめる)。

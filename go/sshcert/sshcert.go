@@ -1,7 +1,7 @@
 // Package sshcert は SSH の user 証明書 (OpenSSH の PROTOCOL.certkeys の ssh-ed25519-cert-v01@openssh.com) を
-// 標準の crypto/ed25519 だけで 署名し 読む。
+// 標準の crypto/ed25519 だけで 署名し 読み、証明書と組んで ssh -i に渡す秘密鍵の file の形 (PROTOCOL.key) を書く。
 //
-// 外を触らない値の関数: 時刻と serial は 呼び手が渡し nonce は 呼び手が渡す読み手 (口の Random) から読む。
+// 外を触らない値の関数: 時刻と serial は 呼び手が渡し nonce と checkint は 呼び手が渡す読み手 (口の Random) から読む。
 // mock の Random を渡せば 出力の byte が決まる。誤りの文に 鍵・証明書・principal・key id・option の値を載せない。
 package sshcert
 
@@ -25,7 +25,11 @@ const (
 	certType = "ssh-ed25519-cert-v01@openssh.com"
 	userCert = 1
 	nonceLen = 32
-	forever  = math.MaxUint64
+	// privKeyMagic・privKeyBlock・privKeyWrap は PROTOCOL.key の 暗号化しない形 (ssh-keygen の書く形)。
+	privKeyMagic = "openssh-key-v1\x00"
+	privKeyBlock = 8
+	privKeyWrap  = 70
+	forever      = math.MaxUint64
 )
 
 var (
@@ -41,8 +45,10 @@ var (
 	ErrBadSignature = errors.New("sshcert: CA の署名が合わない")
 	// ErrInvalidCAKey は CA の秘密鍵が ed25519 の形でない。
 	ErrInvalidCAKey = errors.New("sshcert: CA の秘密鍵が ed25519 の形でない")
-	// ErrRandom は nonce を読み手から読めない。
-	ErrRandom = errors.New("sshcert: nonce を読めない")
+	// ErrInvalidPrivateKey は MarshalPrivateKey に渡した秘密鍵が ed25519 の形でない。
+	ErrInvalidPrivateKey = errors.New("sshcert: 秘密鍵が ed25519 の形でない")
+	// ErrRandom は nonce か checkint を読み手から読めない。
+	ErrRandom = errors.New("sshcert: 乱数 (nonce・checkint) を読めない")
 )
 
 // Options は SignUserCert が証明書に書く値。時刻と serial は 呼び手が決める (この package は 時計を読まない)。
@@ -238,6 +244,45 @@ func ParseCert(certLine []byte) (Cert, error) {
 // PublicKeyLine は 公開鍵を authorized_keys の 1 行 (comment と改行なし) で返す。CA の鍵なら sshd の TrustedUserCAKeys に置く行。
 func PublicKeyLine(pub ed25519.PublicKey) []byte {
 	return line(keyType, publicKeyBlob(pub))
+}
+
+// MarshalPrivateKey は priv を 暗号化しない OpenSSH の秘密鍵の file の中身 (PROTOCOL.key) で返す。ssh -i にそのまま渡せる。
+// checkint は rnd から 4 byte 読む (口の Random を渡す)。file は書かない (置き場と権限は 呼び手が 秘密を置く FS で決める)。
+func MarshalPrivateKey(priv ed25519.PrivateKey, comment string, rnd io.Reader) ([]byte, error) {
+	if len(priv) != ed25519.PrivateKeySize {
+		return nil, fmt.Errorf("%w: 長さが %d byte でない", ErrInvalidPrivateKey, ed25519.PrivateKeySize)
+	}
+	if !bytes.Equal(ed25519.NewKeyFromSeed(priv.Seed()), priv) {
+		return nil, fmt.Errorf("%w: seed と公開鍵の部分が合わない", ErrInvalidPrivateKey)
+	}
+	check := make([]byte, 4)
+	if _, err := io.ReadFull(rnd, check); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrRandom, err)
+	}
+	pub := priv.Public().(ed25519.PublicKey)
+	sec := append(append([]byte(nil), check...), check...)
+	sec = appendString(sec, []byte(keyType))
+	sec = appendString(sec, pub)
+	sec = appendString(sec, priv)
+	sec = appendString(sec, []byte(comment))
+	for i := byte(1); len(sec)%privKeyBlock != 0; i++ {
+		sec = append(sec, i)
+	}
+	blob := []byte(privKeyMagic)
+	blob = appendString(blob, []byte("none"))
+	blob = appendString(blob, []byte("none"))
+	blob = appendString(blob, nil)
+	blob = binary.BigEndian.AppendUint32(blob, 1)
+	blob = appendString(blob, publicKeyBlob(pub))
+	blob = appendString(blob, sec)
+	enc := base64.StdEncoding.EncodeToString(blob)
+	out := []byte("-----BEGIN OPENSSH PRIVATE KEY-----\n")
+	for len(enc) > 0 {
+		n := min(privKeyWrap, len(enc))
+		out = append(append(out, enc[:n]...), '\n')
+		enc = enc[n:]
+	}
+	return append(out, "-----END OPENSSH PRIVATE KEY-----\n"...), nil
 }
 
 func (o Options) check() error {

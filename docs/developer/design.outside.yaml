@@ -112,8 +112,9 @@ requirements:
   - id: REQ-OUT-SSHCERT
     text: >
       部品 go は SSH の user 証明書 (形式 = OpenSSH の PROTOCOL.certkeys の ssh-ed25519-cert-v01@openssh.com) を
-      標準の crypto/ed25519 だけで 署名し 読む (package sshcert。節 formats.sshcert)。外を触らない値の関数 =
-      時刻と serial は 呼び手が渡し nonce は 呼び手が渡す Random から読む (mock の Random を渡せば 出力の byte が決まる)。
+      標準の crypto/ed25519 だけで 署名し 読み、証明書と組んで ssh -i に渡す秘密鍵の file の形 (PROTOCOL.key) を書く
+      (package sshcert。節 formats.sshcert)。外を触らない値の関数 =
+      時刻と serial は 呼び手が渡し nonce と checkint は 呼び手が渡す Random から読む (mock の Random を渡せば 出力の byte が決まる)。
       real と mock を分けない (実装は 1 つ。決まった出力は mock の Random を渡して得る)。
       誤りの文に 鍵・証明書・principal・key id・option の値を載せない (どの field が どう誤りかだけを名乗る)。
 
@@ -289,6 +290,12 @@ formats:
           CA を信じてよいかは 確かめない (呼び手が Cert.CAKey を 自分の CA の公開鍵と比べる)。
       - name: PublicKeyLine(pub ed25519.PublicKey) []byte
         does: 公開鍵を authorized_keys の 1 行 (ssh-ed25519 <base64>。comment なし) で返す。CA の鍵なら sshd の TrustedUserCAKeys に置く行。
+      - name: MarshalPrivateKey(priv ed25519.PrivateKey, comment string, rnd io.Reader) ([]byte, error)
+        does: >
+          秘密鍵を 暗号化しない OpenSSH の秘密鍵の file の中身 (PROTOCOL.key。cipher none・kdf none・鍵 1 つ。
+          -----BEGIN OPENSSH PRIVATE KEY----- の行・base64 を 70 字ごとに改行・-----END OPENSSH PRIVATE KEY----- の行と改行) で返す。
+          ssh(1) の -i と ssh-keygen にそのまま渡せる。checkint は rnd から 4 byte 読む (呼び手は 口の Random を渡す)。読めなければ ErrRandom で包む。
+          同じ鍵・comment・checkint なら ssh-keygen が書く file と byte で一致する。file を書かない (置き場と権限は 呼び手が 秘密を置く FS で決める)。
     options:
       KeyID: 必須 (空は誤り)。
       Principals: 1 つ以上 (無い証明書は 全ての user に効くので作らない)。空の文字と重複は誤り。
@@ -305,11 +312,13 @@ formats:
       PROTOCOL.certkeys の順 (type・nonce・pk・serial・type=1 (user)・key id・principals・valid after・valid before・critical options・extensions・reserved・signature key・signature)。
       critical options と extensions は 名前の byte の順に並べ 値が空なら data を空に 空でなければ data を string で包む。署名は ssh-ed25519 (signature key までの byte への ed25519)。
       同じ入力と同じ nonce なら ssh-keygen -s の出す証明書と byte で一致する。
-    keys: 証明書の鍵と CA の鍵は ssh-ed25519 だけ。他の種類は ErrUnsupportedKeyType。CA の秘密鍵の長さが違う・seed と公開鍵の部分が合わない は ErrInvalidCAKey。
+    keys: >
+      証明書の鍵と CA の鍵は ssh-ed25519 だけ。他の種類は ErrUnsupportedKeyType。CA の秘密鍵の長さが違う・seed と公開鍵の部分が合わない は ErrInvalidCAKey。
+      MarshalPrivateKey に渡す秘密鍵の 長さが違う・seed と公開鍵の部分が合わない は ErrInvalidPrivateKey。
     parse: >
       読む時は 形を厳しく確かめる (余りの byte・名前の順の乱れと重複・型の違う field・署名の形は ErrMalformed)。署名が合わなければ ErrBadSignature。
       host の証明書 (type=2) は 署名を確かめた後に ErrNotUserCert。
-    errors: [ErrInvalidOptions, ErrMalformed, ErrUnsupportedKeyType, ErrNotUserCert, ErrBadSignature, ErrInvalidCAKey, ErrRandom]
+    errors: [ErrInvalidOptions, ErrMalformed, ErrUnsupportedKeyType, ErrNotUserCert, ErrBadSignature, ErrInvalidCAKey, ErrInvalidPrivateKey, ErrRandom]
 
 lint:
   platform:

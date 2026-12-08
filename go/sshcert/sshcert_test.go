@@ -6,7 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
-	"encoding/pem"
+	"encoding/hex"
 	"errors"
 	"flag"
 	"os"
@@ -361,7 +361,11 @@ func regenerate(t *testing.T) {
 	t.Helper()
 	dir := t.TempDir()
 	caPath := filepath.Join(dir, "ca")
-	if err := os.WriteFile(caPath, opensshPrivateKey(caKey), 0o600); err != nil {
+	caFile, err := sshcert.MarshalPrivateKey(caKey, "test-ca", bytes.NewReader([]byte{0x5e, 0xed, 0x5e, 0xed}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(caPath, caFile, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	keygen := func(args ...string) []byte {
@@ -404,28 +408,127 @@ func regenerate(t *testing.T) {
 		t.Fatal(err)
 	}
 	write("ecdsa.pub", b)
+
+	// 秘密鍵の file: MarshalPrivateKey の file を ssh-keygen -y で読み、ssh-keygen -p で書き直させて checkint と sha256 だけを残す。
+	userPath := filepath.Join(dir, "user")
+	userFile, err := sshcert.MarshalPrivateKey(userKey, userComment, bytes.NewReader([]byte{1, 2, 3, 4}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(userPath, userFile, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	write("user-key.pub", keygen("-y", "-f", userPath))
+	keygen("-q", "-p", "-P", "", "-N", "", "-f", userPath)
+	rewritten, err := os.ReadFile(userPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(rewritten)
+	write("user-key.golden", []byte(hex.EncodeToString(checkintOf(t, rewritten))+" "+hex.EncodeToString(sum[:])+"\n"))
 }
 
-// opensshPrivateKey は 暗号化しない OpenSSH の秘密鍵の file (PROTOCOL.key) を組む (ssh-keygen -s に渡すため)。
-func opensshPrivateKey(k ed25519.PrivateKey) []byte {
-	pub := k.Public().(ed25519.PublicKey)
-	pubBlob := str(str(nil, []byte("ssh-ed25519")), pub)
-	var sec []byte
-	sec = binary.BigEndian.AppendUint32(sec, 0x5eed5eed)
-	sec = binary.BigEndian.AppendUint32(sec, 0x5eed5eed)
-	sec = str(sec, []byte("ssh-ed25519"))
-	sec = str(sec, pub)
-	sec = str(sec, k)
-	sec = str(sec, []byte("test-ca"))
-	for i := byte(1); len(sec)%8 != 0; i++ {
-		sec = append(sec, i)
+const userComment = "test-user@outside"
+
+// checkintOf は 暗号化しない OpenSSH の秘密鍵の file から checkint (秘密の部分の先頭 4 byte) を取り出す。
+func checkintOf(t *testing.T, file []byte) []byte {
+	t.Helper()
+	var b64 strings.Builder
+	for _, l := range strings.Split(strings.TrimSpace(string(file)), "\n") {
+		if !strings.HasPrefix(l, "-----") {
+			b64.WriteString(l)
+		}
 	}
-	b := []byte("openssh-key-v1\x00")
-	b = str(b, []byte("none"))
-	b = str(b, []byte("none"))
-	b = str(b, nil)
-	b = binary.BigEndian.AppendUint32(b, 1)
-	b = str(b, pubBlob)
-	b = str(b, sec)
-	return pem.EncodeToMemory(&pem.Block{Type: "OPENSSH PRIVATE KEY", Bytes: b})
+	blob, err := base64.StdEncoding.DecodeString(b64.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	blob = blob[len("openssh-key-v1\x00"):]
+	next := func() []byte {
+		n := binary.BigEndian.Uint32(blob)
+		v := blob[4 : 4+n]
+		blob = blob[4+n:]
+		return v
+	}
+	if c, k := string(next()), string(next()); c != "none" || k != "none" {
+		t.Fatalf("ssh-keygen の file が 暗号化しない形でない (cipher %s kdf %s)", c, k)
+	}
+	next()
+	blob = blob[4:]
+	next()
+	return next()[:4]
+}
+
+func TestSSHCertPrivateKey_TC_OUT_SSHCERT_PRIVKEY(t *testing.T) {
+	f := strings.Fields(string(readTestdata(t, "user-key.golden")))
+	if len(f) != 2 {
+		t.Fatalf("user-key.golden の形が違う")
+	}
+	check, err := hex.DecodeString(f[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := sshcert.MarshalPrivateKey(userKey, userComment, bytes.NewReader(check))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum := sha256.Sum256(got); hex.EncodeToString(sum[:]) != f[1] {
+		t.Errorf("MarshalPrivateKey の file が ssh-keygen の書き直した file と byte で違う")
+	}
+	pubLine := string(sshcert.PublicKeyLine(userKey.Public().(ed25519.PublicKey))) + " " + userComment
+	if y := strings.TrimSpace(string(readTestdata(t, "user-key.pub"))); y != pubLine {
+		t.Errorf("ssh-keygen -y の行 = %q (want PublicKeyLine と comment %q)", y, pubLine)
+	}
+	lines := strings.Split(strings.TrimSuffix(string(got), "\n"), "\n")
+	if lines[0] != "-----BEGIN OPENSSH PRIVATE KEY-----" || lines[len(lines)-1] != "-----END OPENSSH PRIVATE KEY-----" || !strings.HasSuffix(string(got), "\n") {
+		t.Errorf("BEGIN・END の行と末尾の改行の形が違う")
+	}
+	for _, l := range lines[1 : len(lines)-1] {
+		if len(l) == 0 || len(l) > 70 {
+			t.Errorf("base64 の行の長さ %d (1〜70 字)", len(l))
+		}
+	}
+
+	r := outsidemock.NewRandom([]byte("s1"))
+	marshal := func(r *outsidemock.Random) []byte {
+		t.Helper()
+		b, err := sshcert.MarshalPrivateKey(userKey, userComment, r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	if a, b := marshal(r), marshal(outsidemock.NewRandom([]byte("s1"))); !bytes.Equal(a, b) {
+		t.Errorf("同じ種で file が違う")
+	} else if bytes.Equal(a, marshal(outsidemock.NewRandom([]byte("s2")))) {
+		t.Errorf("違う種で file が同じ")
+	}
+	if calls := r.Calls(); !reflect.DeepEqual(calls, []outsidemock.Call{{Method: "Read", Args: []string{"4"}}}) {
+		t.Errorf("Random の記録 = %v (want Read 4 の 1 回)", calls)
+	}
+
+	keyB64 := base64.StdEncoding.EncodeToString(userKey)
+	tampered := append(ed25519.PrivateKey(nil), userKey...)
+	tampered[40] ^= 1
+	for _, c := range []struct {
+		name string
+		key  ed25519.PrivateKey
+	}{{"短い鍵", userKey[:63]}, {"公開鍵の部分を書き換えた鍵", tampered}} {
+		_, err := sshcert.MarshalPrivateKey(c.key, userComment, bytes.NewReader(check))
+		if !errors.Is(err, sshcert.ErrInvalidPrivateKey) {
+			t.Errorf("%s = %v (want ErrInvalidPrivateKey)", c.name, err)
+			continue
+		}
+		assertNoValues(t, err, keyB64, base64.StdEncoding.EncodeToString(c.key), userComment)
+	}
+	boom := errors.New("boom")
+	_, err = sshcert.MarshalPrivateKey(userKey, userComment, outsidemock.NewRandom([]byte("s1")).WithErr(boom))
+	if !errors.Is(err, sshcert.ErrRandom) || !errors.Is(err, boom) {
+		t.Errorf("Random の誤り = %v (want ErrRandom と boom)", err)
+	} else {
+		assertNoValues(t, err, keyB64, userComment)
+	}
+	if _, err := sshcert.MarshalPrivateKey(userKey, userComment, bytes.NewReader([]byte{1, 2, 3})); !errors.Is(err, sshcert.ErrRandom) {
+		t.Errorf("4 byte に足りない読み手 = %v (want ErrRandom)", err)
+	}
 }
