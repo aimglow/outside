@@ -29,6 +29,9 @@ const (
 	privKeyMagic = "openssh-key-v1\x00"
 	privKeyBlock = 8
 	privKeyWrap  = 70
+	// privKeyLabel は PEM の label。見出しは 繋いで組む (写しが 取り込む project の秘密の検出に 鍵と読まれない、REQ-OUT-NO-SECRET-LOOKALIKE)。
+	privKeyLabel = "OPENSSH " + "PRIVATE KEY"
+	pemDashes    = "-----"
 	forever      = math.MaxUint64
 )
 
@@ -276,13 +279,13 @@ func MarshalPrivateKey(priv ed25519.PrivateKey, comment string, rnd io.Reader) (
 	blob = appendString(blob, publicKeyBlob(pub))
 	blob = appendString(blob, sec)
 	enc := base64.StdEncoding.EncodeToString(blob)
-	out := []byte("-----BEGIN OPENSSH PRIVATE KEY-----\n")
+	out := []byte(pemDashes + "BEGIN " + privKeyLabel + pemDashes + "\n")
 	for len(enc) > 0 {
 		n := min(privKeyWrap, len(enc))
 		out = append(append(out, enc[:n]...), '\n')
 		enc = enc[n:]
 	}
-	return append(out, "-----END OPENSSH PRIVATE KEY-----\n"...), nil
+	return append(out, pemDashes+"END "+privKeyLabel+pemDashes+"\n"...), nil
 }
 
 func (o Options) check() error {

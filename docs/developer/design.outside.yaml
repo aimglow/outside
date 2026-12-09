@@ -78,6 +78,12 @@ requirements:
       部品は runtime の標準の外に依存を持たない。go = 標準と github.com/BurntSushi/toml。
       next = node:* の標準 module。angular = browser の標準の Web API (Node の module も @angular/* も持たない)。
       flutter = dart:* (package:flutter も plugin も持たない)。test だけが使う依存は 別 (devDependencies・dev_dependencies)。
+  - id: REQ-OUT-NO-SECRET-LOOKALIKE
+    text: >
+      部品が写す file (部品の test を除く) に 秘密の検出 (gitleaks の private-key 規則 等) が 鍵と読む形 =
+      PEM の秘密鍵の見出し (BEGIN の 5 つの - から PRIVATE KEY の 5 つの - まで) を literal で置かない。
+      その形を書く code は 見出しを 部品を繋いで組み立てる。写しは 取り込む project の秘密の検出に掛かり、
+      写しは project の側で直せず、project の allowlist に足すと 検出を緩める。
   - id: REQ-OUT-COMPONENT
     text: >
       版は 部品 (components の表の 1 行) ごとに独立に出す。project は 部品ごとに 版を選んで取り込む
@@ -306,7 +312,7 @@ formats:
       - name: MarshalPrivateKey(priv ed25519.PrivateKey, comment string, rnd io.Reader) ([]byte, error)
         does: >
           秘密鍵を 暗号化しない OpenSSH の秘密鍵の file の中身 (PROTOCOL.key。cipher none・kdf none・鍵 1 つ。
-          -----BEGIN OPENSSH PRIVATE KEY----- の行・base64 を 70 字ごとに改行・-----END OPENSSH PRIVATE KEY----- の行と改行) で返す。
+          PEM の BEGIN の行・base64 を 70 字ごとに改行・END の行と改行。label = OPENSSH PRIVATE KEY) で返す。
           ssh(1) の -i と ssh-keygen にそのまま渡せる。checkint は rnd から 4 byte 読む (呼び手は 口の Random を渡す)。読めなければ ErrRandom で包む。
           同じ鍵・comment・checkint なら ssh-keygen が書く file と byte で一致する。file を書かない (置き場と権限は 呼び手が 秘密を置く FS で決める)。
     options:

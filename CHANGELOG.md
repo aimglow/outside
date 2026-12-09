@@ -343,3 +343,8 @@ exit = 0 違反なし / 1 違反あり / 3 読めない (判定不能)。
 - 利用する側がやる事:
   - go/v0.20.0 を先に取り込み、os/signal で受けている所を `Set.StopSignal.Watch` へ移してから lint-go/v0.5.0 を取り込む (先に lint-go を上げると 今の os/signal の呼び出しが赤になる)。
   - Set を自前で組む main は `StopSignal: outside.NewStopSignal()` を足す。RunToolWith に Base を渡す所は 要るなら `Base.StopSignal` を足す (無ければ Set.StopSignal は nil)。
+
+## go/v0.20.1 (2026-12-10)
+
+- go/sshcert: MarshalPrivateKey の PEM の見出しを 部品を繋いで組む形にした (出す byte は変えない)。写しの sshcert.go が 取り込む project の秘密の検出 (gitleaks の private-key 規則) に 鍵と誤って読まれていた。REQ-OUT-NO-SECRET-LOOKALIKE と その検査 TC-OUT-NO-SECRET-LOOKALIKE (写る file に gitleaks の private-key 規則が当たらない) を足した。yaoyorozu の頼み (UHS-1 の取り次ぎ)。
+- 利用する側がやる事: go/v0.20.1 を写す。allowlist に sshcert.go を足していたら 外す。

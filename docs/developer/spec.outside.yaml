@@ -151,6 +151,13 @@ cases:
       mock の Send は 戻った時点で ctx が終わっている。SIGHUP は どの ctx も終えない。stop の後の Send は その ctx の Cause を変えない (context.Canceled のまま)。
       Calls = Watch・Send <名>・Stop を 呼んだ順。
 
+  - id: TC-OUT-NO-SECRET-LOOKALIKE
+    requirement: REQ-OUT-NO-SECRET-LOOKALIKE
+    behavior: 部品 go の写る file (*_test.go と testdata/ を除く) に gitleaks の private-key 規則の正規表現が当たらない。
+    input: go/ の下の file / 陽性対照 = 同じ検査を 見出しを literal で持つ値に掛ける
+    expect: 写る file は 当たり 0。陽性対照は 当たる。
+    note: 正規表現は gitleaks の既定の設定の private-key 規則を写した物 ((?i)-----BEGIN[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----[\s\S-]{64,}?KEY(?: BLOCK)?-----)。
+
   - id: TC-OUT-RANDOM-FE
     requirement: REQ-OUT-CONTRACT
     behavior: next・angular・flutter の Random は real と mock で 渡した byte 列を全部埋め、mock は 種と呼び順だけで決まり 長さを記録し withErr の後は投げる。
