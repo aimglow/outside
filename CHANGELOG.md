@@ -330,3 +330,16 @@ exit = 0 違反なし / 1 違反あり / 3 読めない (判定不能)。
   - 確かめ: 同じ鍵・comment・checkint なら ssh-keygen -p が書き直した file と byte で一致し、ssh-keygen -y が読んで PublicKeyLine と comment の行を出す (TC-OUT-SSHCERT-PRIVKEY。testdata は checkint と sha256 と -y の行だけ = 秘密鍵の file を repo に置かない)。
 - go/sshcert: ErrRandom の文を「乱数 (nonce・checkint) を読めない」にした (errors.Is の当たり方は変えない)。
 - 利用する側がやる事: 足すだけ。
+
+## go/v0.20.0・lint-go/v0.5.0・docs/v0.16.0 (2026-12-10)
+
+- go: 口 `StopSignal` を足した (`Set.StopSignal`・`Base.StopSignal`)。process へ届く 止める頼みの signal (SIGTERM と SIGINT) を受ける。ccark #10237 の頼み。
+  - `Watch(parent context.Context) (ctx context.Context, stop func())`: 受けている間 (Watch から stop まで) は SIGTERM・SIGINT で process が終わらない。ctx は signal を受けた時・parent が終わった時・stop を呼んだ時に終わる (標準の signal.NotifyContext と同じ)。
+  - signal で終わった ctx の `context.Cause` は `ErrStopRequested` に errors.Is で当たり 文に signal の名 (terminated・interrupt) を含む。stop で終わった ctx の Cause は context.Canceled。parent で終わった ctx の Cause は parent の Cause。
+  - stop は 受けるのをやめ (以後は 既定の終わり方に戻る) ctx を終える。2 度呼んでも 誤りでない。呼び手は stop を必ず呼ぶ (defer)。
+  - real = `outside.NewStopSignal()` (RunTool の Set にも入る)。mock = `outsidemock.NewStopSignal()`: `Send(sig)` は その時に受けている Watch の ctx を 全部 終えてから戻る (同期。実の signal と時刻を使わない)。SIGTERM と SIGINT の外は 何も終えない。Calls = Watch・Send <signal の名>・Stop。
+- lint-go: os/signal の `signal.Notify`・`signal.NotifyContext`・`signal.Ignore`・`signal.Reset` を落とす (outside の StopSignal を通す)。`signal.Stop` は 通す。
+- docs: app-rules の外部境界の表に 止める頼みの signal の行を足した。
+- 利用する側がやる事:
+  - go/v0.20.0 を先に取り込み、os/signal で受けている所を `Set.StopSignal.Watch` へ移してから lint-go/v0.5.0 を取り込む (先に lint-go を上げると 今の os/signal の呼び出しが赤になる)。
+  - Set を自前で組む main は `StopSignal: outside.NewStopSignal()` を足す。RunToolWith に Base を渡す所は 要るなら `Base.StopSignal` を足す (無ければ Set.StopSignal は nil)。

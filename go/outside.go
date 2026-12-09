@@ -15,6 +15,8 @@ import (
 var (
 	// ErrOutsideRoot は 宣言した根の外の path を指した時の誤り。
 	ErrOutsideRoot = rule.ErrOutsideRoot
+	// ErrStopRequested は 止める頼みの signal を受けて ctx が終わった事を表す。StopSignal.Watch の ctx の context.Cause が これに errors.Is で当たり 文に signal の名を含む。
+	ErrStopRequested = rule.ErrStopRequested
 	// ErrUndeclaredEnv は 宣言に無い環境変数を置こう・外そうとした時の誤り。
 	ErrUndeclaredEnv = errors.New("outside: 宣言に無い環境変数")
 	// ErrUndeclaredProgram は 宣言に無い program を起こそうとした時の誤り。
@@ -155,6 +157,15 @@ type Random interface {
 	Read(p []byte) (n int, err error)
 }
 
+// StopSignal は process へ届く 止める頼みの signal (SIGTERM と SIGINT) を受ける。
+// 受けている間は Go の既定の終わり方 (即時の終了) をせず、呼び手が 受付を止め 受付中の仕事を猶予の内に終えてから止まれる。
+type StopSignal interface {
+	// Watch は 止める頼みを受けた時・parent が終わった時・stop を呼んだ時に終わる ctx を返す (標準の signal.NotifyContext と同じ)。
+	// signal で終わった ctx の context.Cause は ErrStopRequested に当たる。stop で終わった ctx の Cause は context.Canceled。
+	// stop は 受けるのをやめ (以後は 既定の終わり方に戻る) ctx を終える。2 度呼んでも 誤りでない。呼び手は stop を必ず呼ぶ。
+	Watch(parent context.Context) (ctx context.Context, stop func())
+}
+
 // Cmd は 起こす program と その引数。
 type Cmd struct {
 	Name string
@@ -224,12 +235,13 @@ type Workdir interface {
 
 // Set は 1 つの処理に渡す port の組。
 type Set struct {
-	Clock   Clock
-	Env     Env
-	FS      FS
-	Proc    Proc
-	Workdir Workdir
-	SysInfo SysInfo
-	IdGen   IdGen
-	Random  Random
+	Clock      Clock
+	Env        Env
+	FS         FS
+	Proc       Proc
+	Workdir    Workdir
+	SysInfo    SysInfo
+	IdGen      IdGen
+	Random     Random
+	StopSignal StopSignal
 }

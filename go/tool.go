@@ -80,10 +80,11 @@ type Base struct {
 	// FS は 宣言の相対 path の基準 (repo の根) を根とする。
 	FS   FS
 	Proc Proc
-	// SysInfo・IdGen・Random は そのまま Set へ渡る (宣言で絞らない)。
-	SysInfo SysInfo
-	IdGen   IdGen
-	Random  Random
+	// SysInfo・IdGen・Random・StopSignal は そのまま Set へ渡る (宣言で絞らない)。
+	SysInfo    SysInfo
+	IdGen      IdGen
+	Random     Random
+	StopSignal StopSignal
 	// Worktree は requires_git_worktree の時に git の木の根を返す。nil か 誤りなら git の木が足りないと名乗る。
 	Worktree func() (root string, err error)
 	// Workdir は 置き場を受けて 作業場の口を返す。置き場が無ければ 誤り。
@@ -163,14 +164,15 @@ func RunToolWith(decl Decl, base Base, fn func(Set) error) (err error) {
 	}
 
 	set := Set{
-		Clock:   base.Clock,
-		Env:     limitEnv{inner: base.Env, names: toSet(decl.Env)},
-		FS:      limitFS{inner: base.FS, roots: roots},
-		Proc:    limitProc{inner: base.Proc, names: toSet(names)},
-		Workdir: wd,
-		SysInfo: base.SysInfo,
-		IdGen:   base.IdGen,
-		Random:  base.Random,
+		Clock:      base.Clock,
+		Env:        limitEnv{inner: base.Env, names: toSet(decl.Env)},
+		FS:         limitFS{inner: base.FS, roots: roots},
+		Proc:       limitProc{inner: base.Proc, names: toSet(names)},
+		Workdir:    wd,
+		SysInfo:    base.SysInfo,
+		IdGen:      base.IdGen,
+		Random:     base.Random,
+		StopSignal: base.StopSignal,
 	}
 	defer func() {
 		if e := wd.Cleanup(); e != nil && err == nil {

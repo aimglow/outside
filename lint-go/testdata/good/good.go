@@ -3,6 +3,8 @@ package good
 import (
 	crand "crypto/rand"
 	"math/big"
+	"os"
+	"os/signal"
 	"time"
 
 	"lintfixture/good/rand"
@@ -49,3 +51,6 @@ func Pick(r Random, max *big.Int) (*big.Int, error) { return crand.Int(r, max) }
 
 // Last は 名前が rand の 自作の package を呼ぶ (標準の乱数ではないので lint が通すべき形)。
 func Last(n int) int { return rand.Intn(n) }
+
+// Unwatch は 受けるのをやめる側 (signal.Stop) だけを呼ぶ (lint が通すべき形)。
+func Unwatch(ch chan os.Signal) { signal.Stop(ch) }

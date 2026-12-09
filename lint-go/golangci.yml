@@ -33,3 +33,7 @@ linters:
           msg: 作業場は outside の Workdir を通す (system の /tmp を前提にしない)
         - pattern: ^os\.(ReadFile|WriteFile|Open|OpenFile|Create|ReadDir|Stat|Lstat|Remove|RemoveAll|Mkdir|MkdirAll|Rename|Symlink|Readlink|Link)$
           msg: file は outside の FS を通す
+        # 止める頼みの signal を受ける呼び出しだけを落とす (signal.Stop は 受けるのをやめる側ゆえ 通す)。
+        - pattern: ^signal\.(Notify|NotifyContext|Ignore|Reset)$
+          pkg: ^os/signal$
+          msg: 止める頼みの signal は outside の StopSignal を通す

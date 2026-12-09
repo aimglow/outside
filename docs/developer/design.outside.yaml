@@ -20,7 +20,7 @@ scope:
     - project 固有の業務の処理
 
 terms:
-  outside: 処理の入力として宣言されていない物。時計・環境変数・file system・子 process・機体の値・ID と乱数・通信・browser の保存。
+  outside: 処理の入力として宣言されていない物。時計・環境変数・file system・子 process・機体の値・ID と乱数・通信・browser の保存・process へ届く止める頼みの signal。
   port: outside を触るための口。1 種類の外につき 1 つ。
   real: port の本物の実装。この部品の中だけに在る。
   mock: port の test 用の実装。渡した値だけで振る舞いが決まる。
@@ -198,6 +198,19 @@ ports:
         Read は io.Reader と同じ形 (crypto の API へ そのまま渡せる)。real = crypto/rand (p を全部埋め 誤りを返さない)。宣言で絞らない (IdGen と同じ)。
         Go 1.26 から crypto/ecdh・crypto/rand.Prime 等の鍵の生成は 渡した読み手を無視する ゆえ 鍵を決めたい処理は Random で読んだ byte から作る (例 Curve.NewPrivateKey)。
       mock: 種 (seed) で決まる byte 列を返す (同じ種・同じ呼び順なら同じ byte)。読んだ長さを記録する。WithErr で 誤りを返させられる。
+    - name: StopSignal
+      does: process へ届く 止める頼みの signal (SIGTERM と SIGINT) を受け、受けた時に終わる ctx を返す。
+      methods: [Watch]
+      rule: >
+        Watch(parent) は (ctx, stop) を返す。受けている間 (Watch から stop まで) は SIGTERM と SIGINT で process が終わらない (Go の既定の終わり方をしない)。
+        呼び手は ctx の終わりを見て 受付を止め 受付中の仕事を猶予の内に終えてから止まる (猶予は 呼び手が Clock で決める)。
+        ctx は signal を受けた時・parent が終わった時・stop を呼んだ時に終わる (標準の signal.NotifyContext と同じ)。
+        signal で終わった ctx の context.Cause は ErrStopRequested に errors.Is で当たり 文に 受けた signal の名 (Signal.String) を含む。stop で終わった ctx の Cause は context.Canceled。parent で終わった ctx の Cause は parent の Cause。
+        stop は 受けるのをやめ (以後 その Watch の分は 既定の終わり方に戻る) ctx を終える。2 度呼んでも 誤りでない。呼び手は stop を必ず呼ぶ (defer)。
+        Watch を 2 つ並べれば 1 つの signal で 両方の ctx が終わる。signal の組は SIGTERM と SIGINT に決めてあり 呼び手は選ばない。
+      mock: >
+        NewStopSignal() で作る。Send(sig) は その時に受けている (stop していない) Watch の ctx を 全部 終えてから戻る (同期。実の signal と実の時刻を使わない)。
+        SIGTERM と SIGINT の外の Send は どの ctx も終えない。Cause の形は real と同じ。Watch・Stop・Send (signal の名) を 呼んだ順に記録する (Calls)。
     # 部品 next・angular・flutter が 同じ組を持つ。runtime ごとの違いは real の取り先だけ (runtime の節)。
     - name: Clock
       does: 今の時刻を返す。timer を掛ける。
@@ -410,7 +423,8 @@ lint:
              exec.Command, exec.CommandContext, exec.LookPath,
              os.TempDir, os.MkdirTemp, os.CreateTemp,
              os.ReadFile, os.WriteFile, os.Open, os.OpenFile, os.Create, os.ReadDir, os.Stat, os.Lstat,
-             os.Remove, os.RemoveAll, os.Mkdir, os.MkdirAll, os.Rename, os.Symlink, os.Readlink, os.Link]
+             os.Remove, os.RemoveAll, os.Mkdir, os.MkdirAll, os.Rename, os.Symlink, os.Readlink, os.Link,
+             signal.Notify, signal.NotifyContext, signal.Ignore, signal.Reset]
     except: この部品の real。除外の宣言 (exclude-rules) は 取り込む project の側の設定 (enforcement.md §3) が持ち この設定には入れない。
   typescript:
     tool: ESLint (no-restricted-syntax・no-restricted-globals・no-restricted-properties・no-restricted-imports)

@@ -31,6 +31,7 @@ test を書く前に ccark の `docs/conventions/test-writing.md`（R0〜R7・V1
 | **乱数・ID 生成** | `math/rand`, `crypto/rand`, `Math.random()`, `randomUUID()`, `Random()` | `libs/outside/{go,next,angular,flutter}` の `IdGen` (`NewID` / `newId`)。暗号の byte 列 (鍵・nonce・token) は go の `Random` |
 | **外部プロセス実行** | `exec.Command`, `child_process`, `Process.run` | `libs/outside/{go,next,flutter}` の `Cmd` / `exec` / `process` |
 | **マシン・プロセス情報** | `os.Getpid`, `os.Hostname`, `os.UserHomeDir`, `process.cwd`, `__dirname` | `libs/outside/go` の `Sys`（他言語では仮想固定値を使用） |
+| **止める頼みの signal** | `signal.Notify`, `signal.NotifyContext`, `signal.Ignore`, `signal.Reset` | `libs/outside/go` の `StopSignal` (`Watch`。受けた時に終わる ctx を返し、test は mock の `Send` で受けた事にする) |
 | **ブラウザ Storage** | `localStorage`, `sessionStorage` | `libs/outside/angular` の `localStorage` / `sessionStorage` |
 | **Cookie / FW API / IPC** | `next/headers` (`cookies()`), `SharedPreferences`, 実 UDS ソケット, 外部 SDK | `libs/platform/*` または `apps/<app>/src/platform/*` |
 

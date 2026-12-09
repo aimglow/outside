@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path"
 	"path/filepath"
 	"sort"
@@ -506,6 +507,31 @@ func NewRandom() Random { return realRandom{} }
 // Read は p を全部埋める (crypto/rand.Read は 誤りを返さない決まり)。
 func (realRandom) Read(p []byte) (int, error) { return rand.Read(p) }
 
+type realStopSignal struct{}
+
+// NewStopSignal は process へ届く SIGTERM と SIGINT を受ける口を返す。
+func NewStopSignal() StopSignal { return realStopSignal{} }
+
+func (realStopSignal) Watch(parent context.Context) (context.Context, func()) {
+	ctx, cancel := context.WithCancelCause(parent)
+	ch := make(chan os.Signal, 1)
+	signal.Notify(ch, rule.StopSignals...)
+	go func() {
+		select {
+		case sig := <-ch:
+			cancel(rule.StopCause(sig))
+		case <-ctx.Done():
+		}
+	}()
+	var once sync.Once
+	return ctx, func() {
+		once.Do(func() {
+			signal.Stop(ch)
+			cancel(context.Canceled)
+		})
+	}
+}
+
 type realIdGen struct{}
 
 // NewIdGen は 呼ぶたびに 違う ID (UUID v4 の形、乱数は crypto/rand) を返す口を返す。
@@ -788,14 +814,15 @@ func RunTool(declPath string, fn func(Set) error) error {
 		programs[name] = ""
 	}
 	base := Base{
-		Clock:    NewClock(),
-		Env:      NewEnv(),
-		FS:       fsys,
-		Proc:     NewProc(programs),
-		SysInfo:  NewSysInfo(),
-		IdGen:    NewIdGen(),
-		Random:   NewRandom(),
-		Worktree: worktree,
+		Clock:      NewClock(),
+		Env:        NewEnv(),
+		FS:         fsys,
+		Proc:       NewProc(programs),
+		SysInfo:    NewSysInfo(),
+		IdGen:      NewIdGen(),
+		Random:     NewRandom(),
+		StopSignal: NewStopSignal(),
+		Worktree:   worktree,
 		Workdir: func(r string) (Workdir, error) {
 			if !filepath.IsAbs(r) {
 				r = filepath.Join(root, r)

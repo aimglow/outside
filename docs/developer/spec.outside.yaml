@@ -135,6 +135,22 @@ cases:
     input: 同じ種の 2 つの mock に同じ長さの順で Read / 違う種 / 1 回で 64 byte と 32 byte を 2 回 / WithErr
     expect: 同じ種は同じ byte。違う種は違う byte。分けて読んでも 続けて読んでも 同じ列。記録は 読んだ長さの順。WithErr の後は n=0 と その誤り。
 
+  - id: TC-OUT-STOPSIGNAL
+    requirement: REQ-OUT-CONTRACT
+    behavior: >
+      StopSignal は real と mock で 同じ契約を通す: 受けた signal で ctx が終わり Cause が ErrStopRequested と signal の名を名乗る /
+      stop で終わった ctx の Cause は context.Canceled / parent の終わりに従う / 2 つの Watch は 1 つの signal で両方終わる / stop を 2 度呼んでも 誤りでない。
+      real は 受けている間 SIGTERM・SIGINT で process が終わらず、stop の後は 既定の終わり方に戻る。
+    input: >
+      SIGTERM と SIGINT を 1 つずつ (real = この test の process 自身へ送る。mock = Send) / parent を cancel / Watch を 2 つ。
+      real の stop の後の確かめは この test の実行 file を子として起こし 子が Watch・stop の後に 自分へ SIGTERM を送る。
+      mock だけ = SIGHUP の Send / stop の後の Send / Calls。
+    expect: >
+      signal の後 ctx が終わり errors.Is(context.Cause(ctx), ErrStopRequested) で 文に terminated か interrupt を含む (real は 終わるまでを 5 秒で区切る)。
+      test の process は 終わらない。stop の後の子は SIGTERM で終わる (signal で終わった exit の状態)。
+      mock の Send は 戻った時点で ctx が終わっている。SIGHUP は どの ctx も終えない。stop の後の Send は その ctx の Cause を変えない (context.Canceled のまま)。
+      Calls = Watch・Send <名>・Stop を 呼んだ順。
+
   - id: TC-OUT-RANDOM-FE
     requirement: REQ-OUT-CONTRACT
     behavior: next・angular・flutter の Random は real と mock で 渡した byte 列を全部埋め、mock は 種と呼び順だけで決まり 長さを記録し withErr の後は投げる。
@@ -282,7 +298,7 @@ cases:
 
   - id: TC-OUT-LINT-GO
     requirement: REQ-OUT-LINT
-    behavior: lint の設定は 外を直に呼ぶ code (時計・環境変数・機体と process の値 (Hostname・Getpid・UserHomeDir 等)・乱数 (math/rand・math/rand/v2・crypto/rand)・子 process・file) を落とし 口を通す code を通す。
+    behavior: lint の設定は 外を直に呼ぶ code (時計・環境変数・機体と process の値 (Hostname・Getpid・UserHomeDir 等)・乱数 (math/rand・math/rand/v2・crypto/rand)・子 process・file・止める頼みの signal を受ける os/signal の Notify・NotifyContext・Ignore・Reset) を落とし 口を通す code を通す。
     input: lint-go/testdata/bad (禁じた呼び出しの種類ごとに 1 つ以上) と testdata/good (口を受け取る code)
     expect: bad は 禁じた呼び出しが 全部 名指される (種類ごとに 期待の行と一致)。good は 誤り 0。
 

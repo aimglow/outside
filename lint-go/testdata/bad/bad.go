@@ -6,6 +6,7 @@ import (
 	randv2 "math/rand/v2"
 	"os"
 	"os/exec"
+	"os/signal"
 	"time"
 )
 
@@ -32,4 +33,8 @@ func Bad() {
 	_ = os.Symlink("a", "b")
 	_, _ = os.Readlink("a")
 	_ = os.Link("a", "b")
+	signal.Notify(nil)
+	_, _ = signal.NotifyContext(nil)
+	signal.Ignore()
+	signal.Reset()
 }
