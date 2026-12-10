@@ -378,6 +378,25 @@ cases:
       印なし・libs/platform の下・宣言の dir の下・node_modules と libs/outside の下・mock だけの test・置き場の中の本物は 名指さない。
       . と 根の外の宣言は exit 3。
 
+  - id: TC-OUT-LINT-PLATFORM-REAL-LIST
+    requirement: REQ-OUT-INTEGRATION-PLACE
+    behavior: tests の real_use が 本物の口と読む go の名前の表は go/real.go の 公開の関数 (receiver の無い物) と 揃っている。
+    input: この repo の go/real.go (go/parser で読む) と lint-platform の表 / 陽性対照 = 表から 1 つ外す
+    expect: 名前の組が一致する。外すと 両方の組を名指して 落ちる。
+
+  - id: TC-OUT-LINT-PLATFORM-GO-IGNORED
+    requirement: REQ-OUT-INTEGRATION-PLACE
+    behavior: >
+      tests は go の command が package にしない dir (testdata・_ か . で始まる名) の下の go の file を読まず その数を名乗る。TS と Dart の file は その dir の下でも読む。
+      check は 置き場の直下の testdata と _ で始まる名を lib として数えず 名指す。
+    input: >
+      tools/x/testdata/a_test.go・tools/x/_ex/b_test.go・tools/x/.hidden/c_test.go (どれも integration の印) / 陽性対照 = 同じ中身の tools/x/d_test.go /
+      apps/web/__tests__/e.integration.spec.ts / tools/x/testdata/go.mod (別の module) /
+      check の置き場の直下 = db-postgres-go (3 file)・testdata・_scratch
+    expect: >
+      tests は tools/x/d_test.go と apps/web/__tests__/e.integration.spec.ts だけを名指し exit 1。外した go の test の file = 3 件 と名乗る。
+      check は 違反 0 で testdata と _scratch を 数えなかった名として出す。
+
   - id: TC-OUT-LINT-PLATFORM-PLATFORM-DIR
     requirement: REQ-OUT-INTEGRATION-PLACE
     behavior: 宣言 platform_dir が adapters の置き場を決める。書かない = libs/platform、"" = 持たない (adapter_dirs だけ)、path = その dir。check は 同じ置き場を使う。

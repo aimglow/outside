@@ -340,3 +340,60 @@ func TestCheck_AdapterDirsWhenNoPlatform(t *testing.T) {
 		t.Errorf("platform_dir 宣言時に adapter_dirs を検査した か 置き場 p を読めない: exit = %d\n%s%s", code, out, errOut)
 	}
 }
+
+// TC-OUT-LINT-PLATFORM-GO-IGNORED (tests): go の command が package にしない dir の下の go の file は読まず 数を名乗る。
+// 陽性対照 = 同じ中身の tools/x/d_test.go は 名指す。TS は _ で始まる dir の下でも読む。
+func TestTests_GoIgnored_TC_OUT_LINT_PLATFORM_GO_IGNORED(t *testing.T) {
+	repo := testDir(t)
+	tree(t, repo, map[string]string{
+		"tools/x/testdata/a_test.go":               goInteg,
+		"tools/x/_ex/b_test.go":                    goInteg,
+		"tools/x/.hidden/c_test.go":                goInteg,
+		"tools/x/d_test.go":                        goInteg,
+		"tools/x/testdata/go.mod":                  "module example.com/fixture\n",
+		"apps/web/__tests__/e.integration.spec.ts": "",
+	})
+	code, out, errOut := runCmd(t, "tests", "--repo", repo)
+	if code != 1 {
+		t.Fatalf("exit = %d want 1\n%s%s", code, out, errOut)
+	}
+	var violations []string
+	for line := range strings.SplitSeq(strings.TrimSpace(out), "\n") {
+		if strings.HasPrefix(line, "違反 ") {
+			violations = append(violations, strings.SplitN(strings.TrimPrefix(line, "違反 "), ":", 2)[0])
+		}
+	}
+	if want := []string{"apps/web/__tests__/e.integration.spec.ts", "tools/x/d_test.go"}; !slices.Equal(violations, want) {
+		t.Errorf("名指した file = %v want %v\n%s", violations, want, out)
+	}
+	if !strings.Contains(out, "読まない go の test の file 3 件") {
+		t.Errorf("外した go の test の file の数を名乗らない:\n%s", out)
+	}
+}
+
+// TC-OUT-LINT-PLATFORM-GO-IGNORED (check): 置き場の直下の testdata と _ で始まる名は lib として数えず 名指す。
+func TestCheck_GoIgnored_TC_OUT_LINT_PLATFORM_GO_IGNORED(t *testing.T) {
+	repo := testDir(t)
+	tree(t, repo, map[string]string{
+		"a/io/db-postgres-go/interface.go":    "package x\n",
+		"a/io/db-postgres-go/adapter_real.go": "package x\n",
+		"a/io/db-postgres-go/adapter_mock.go": "package x\n",
+		"a/io/testdata/x.go":                  "package x\n",
+		"a/io/_scratch/y.go":                  "package x\n",
+		"outside-platform.toml":               "platform_dir = \"\"\nadapter_dirs = [\"a/io\"]\n",
+	})
+	code, out, errOut := runCmd(t, "check", "--vocab", filepath.Join(repo, "outside-platform.toml"))
+	if code != 0 {
+		t.Fatalf("exit = %d want 0\n%s%s", code, out, errOut)
+	}
+	for _, n := range []string{"/testdata (", "/_scratch ("} {
+		if !strings.Contains(out, "数えない ") || !strings.Contains(out, n) {
+			t.Errorf("数えなかった名 %q を名指さない:\n%s", n, out)
+		}
+	}
+	// 陽性対照: 同じ置き場の 形に合わない名は 今どおり違反。
+	tree(t, repo, map[string]string{"a/io/scratch/y.go": "package x\n"})
+	if code, out, _ := runCmd(t, "check", "--vocab", filepath.Join(repo, "outside-platform.toml")); code != 1 || !strings.Contains(out, "scratch") {
+		t.Errorf("形に合わない名 scratch: exit = %d (want 1)\n%s", code, out)
+	}
+}

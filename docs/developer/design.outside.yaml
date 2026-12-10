@@ -347,6 +347,7 @@ lint:
         project 固有の機能の語は その project の repo の根の outside-platform.toml の capabilities = [...] に書く (名前と場所は固定。outside.toml はツールの環境の宣言の名前なので使わない。道具は --vocab で この file を受け取り 無ければ 共通の語だけで検査する)。
         中身を表さない語 (common・util・shared・helper・misc・lib・core・base・other) は 共通の表にも 宣言にも 置けない (道具が拒む)。
       - 直下に dir 以外の物を置かない。
+      - 直下の testdata と 名が _ か . で始まる物は lib として数えない (go の command が package にしない名)。数えなかった名は 出力に名指す (違反にしない・黙って外さない)。
       - 各 lib は runtime ごとの 3 file (interface / real / mock) を 直下か src/ か lib/ に持つ。
     not_checked:
       - lib の中の sub dir・3 file 以外の file・設定の file (言語とツールの慣習に任せる)
@@ -382,7 +383,7 @@ lint:
       real_use:
         test_files: go = *_test.go / ts = *.spec.* か *.test.* (ts・tsx・js・mjs) / dart = *_test.dart。
         outside:
-          go: import path github.com/aimglow/outside/go の selector (別名・dot import も解く。go/parser で読む) で RunTool・NewClock・NewEnv・NewFS・NewProc・NewWorkdir・NewSysInfo・NewIdGen・NewRandom (go/real.go の公開の名前)。
+          go: import path github.com/aimglow/outside/go の selector (別名・dot import も解く。go/parser で読む) で RunTool・NewClock・NewEnv・NewFS・NewPrivateFS・NewReadOnlyFS・NewProc・NewWorkdir・NewSysInfo・NewIdGen・NewRandom・NewStopSignal (go/real.go の公開の名前)。
           ts: >
             specifier が @aimglow/outside-next・@aimglow/outside-angular (と その下の path) か libs/outside/next・libs/outside/angular を指す相対 path の import で
             名前が createReal で始まる物 (別名で受けても元の名で見る。* as の名前空間は 使う所の名前で見る)。import type は見ない。
@@ -403,7 +404,11 @@ lint:
         adapters の置き場 (宣言 platform_dir。書かなければ libs/platform、"" なら 持たない) の下と 宣言 adapter_dirs (repo の根からの相対 path の一覧。path の区切りで比べる。空・.・絶対 path・根の外は 宣言できない = 判定不能)。
         platform_dir は repo で libs/platform が adapters でない用途の時に 置き場を外す・移す宣言 (書かなければ 今の振る舞い)。check・scaffold も 同じ置き場を使う (--root を省けば platform_dir。宣言と違う --root は 判定不能。"" の check は adapter_dirs の各 dir の直下を adapters の置き場として 同じ命名と 3 file の検査を当て 重い結末 (3 > 1 > 0) を返す (adapter_dirs が無ければ 検査せずに名乗って 0)、"" の scaffold は --root が要る)。
         宣言の置き場 (platform_dir・adapter_dirs) は 宣言の file (repo の根に置く) の dir を基準に読む (撃つ場所に依らない)。
-      skip: .git・node_modules・.dart_tool の dir と libs/outside/** (取り込んだ写し。部品の test は写さない) と symlink の dir。
+      skip: >
+        .git・node_modules・.dart_tool の dir と libs/outside/** (取り込んだ写し。部品の test は写さない) と symlink の dir。
+        go の file (*.go と go.mod) は go の command が package として読まない dir (testdata と 名が _ か . で始まる dir) の下なら 読まない
+        (go test が test として回さない物 = 陽性対照の例などを置く場所)。TS と Dart の file は この決まりで外さない (__tests__ 等の _ で始まる dir も test の置き場ゆえ)。
+        外した go の test の file の数を 出力に名乗る。
       not_checked: >
         印を持たず 本物の口も使わずに 本物の外部に触れる test (標準 library を直に呼ぶ等。書く時の審査と testguard-writing が持つ)。
         反射・文字列で組んだ import・動的 import (import()・require)・tsconfig の paths の別名だけで lib を指す import・

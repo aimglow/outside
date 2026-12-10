@@ -138,8 +138,30 @@ func SkipDir(rel string) bool {
 	return slices.Contains(SkipDirNames, path.Base(rel))
 }
 
-// skipped は file rel の 祖先の dir に 歩かない dir が在るか。
+// GoIgnoredName は go の command が package として読まない dir の名 (testdata・_ か . で始まる名) か。
+func GoIgnoredName(name string) bool {
+	return name == "testdata" || strings.HasPrefix(name, "_") || strings.HasPrefix(name, ".")
+}
+
+// GoIgnored は file rel が go の file (*.go・go.mod) で 祖先の dir に go の command が package として読まない dir が在るか。
+// TS と Dart の file は 当てない (__tests__ 等の _ で始まる dir も test の置き場ゆえ)。
+func GoIgnored(rel string) bool {
+	if b := path.Base(rel); !strings.HasSuffix(b, ".go") && b != "go.mod" {
+		return false
+	}
+	for dir := path.Dir(rel); dir != "." && dir != "/"; dir = path.Dir(dir) {
+		if GoIgnoredName(path.Base(dir)) {
+			return true
+		}
+	}
+	return false
+}
+
+// skipped は file rel の 祖先の dir に 歩かない dir が在るか、go の command が読まない dir の下の go の file か。
 func skipped(rel string) bool {
+	if GoIgnored(rel) {
+		return true
+	}
 	for dir := path.Dir(rel); dir != "." && dir != "/"; dir = path.Dir(dir) {
 		if SkipDir(dir) {
 			return true

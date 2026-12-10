@@ -1,6 +1,10 @@
 package placement
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"testing"
@@ -141,5 +145,28 @@ func TestTestFile(t *testing.T) {
 		if got != want || ok != (want != "") {
 			t.Errorf("TestFile(%q) = %q, %v", p, got, ok)
 		}
+	}
+}
+
+// OutsideGoReal は outside の Go の部品の real.go が 公開する 本物を作る関数 (New… と RunTool) と 揃っている
+// (口を足した時に この表へ足し忘れると 置き場の外の test が 本物を使っても 名指されない)。
+func TestOutsideGoRealMatchesRealGo(t *testing.T) {
+	f, err := parser.ParseFile(token.NewFileSet(), filepath.Join("..", "..", "go", "real.go"), nil, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatalf("go/real.go を読めない (判定不能): %v", err)
+	}
+	var got []string
+	for _, d := range f.Decls {
+		if fd, ok := d.(*ast.FuncDecl); ok && fd.Recv == nil && fd.Name.IsExported() {
+			got = append(got, fd.Name.Name)
+		}
+	}
+	if len(got) == 0 {
+		t.Fatal("go/real.go に 公開の関数が 1 つも無い (判定不能)")
+	}
+	slices.Sort(got)
+	want := slices.Sorted(slices.Values(OutsideGoReal))
+	if !slices.Equal(got, want) {
+		t.Errorf("go/real.go の公開の関数 = %v\nOutsideGoReal = %v", got, want)
 	}
 }

@@ -184,3 +184,16 @@ func TestCandidate(t *testing.T) {
 		}
 	}
 }
+
+func TestGoIgnored(t *testing.T) {
+	cases := map[string]bool{
+		"tools/x/testdata/a_test.go": true, "tools/x/_ex/b.go": true, "tools/.h/c_test.go": true, "a/testdata/go.mod": true,
+		"tools/x/a_test.go": false, "tools/testdatax/a_test.go": false, "tools/x_y/a_test.go": false,
+		"apps/web/__tests__/e.integration.spec.ts": false, "apps/m/_t/c_test.dart": false, "testdata.go": false,
+	}
+	for p, want := range cases {
+		if got := GoIgnored(p); got != want {
+			t.Errorf("GoIgnored(%q) = %v want %v", p, got, want)
+		}
+	}
+}

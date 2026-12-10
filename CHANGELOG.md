@@ -348,3 +348,10 @@ exit = 0 違反なし / 1 違反あり / 3 読めない (判定不能)。
 
 - go/sshcert: MarshalPrivateKey の PEM の見出しを 部品を繋いで組む形にした (出す byte は変えない)。写しの sshcert.go が 取り込む project の秘密の検出 (gitleaks の private-key 規則) に 鍵と誤って読まれていた。REQ-OUT-NO-SECRET-LOOKALIKE と その検査 TC-OUT-NO-SECRET-LOOKALIKE (写る file に gitleaks の private-key 規則が当たらない) を足した。yaoyorozu の頼み (UHS-1 の取り次ぎ)。
 - 利用する側がやる事: go/v0.20.1 を写す。allowlist に sshcert.go を足していたら 外す。
+
+## lint-platform/v0.6.0 (2026-12-11)
+
+- lint-platform tests: go の command が package にしない dir (testdata・名が _ か . で始まる dir) の下の go の file (*.go・go.mod) を 読まない (go test が test として回さない物 = 陽性対照の例などの置き場)。読まなかった go の test の file の数を 出力に名乗る。TS と Dart の file は この決まりで外さない (__tests__ 等も test の置き場ゆえ)。yaoyorozu の頼み (UHS-1 の取り次ぎ、yaoyorozu#98)。
+- lint-platform check: 置き場の直下の testdata と 名が _ で始まる dir を lib として数えない。数えなかった名は `数えない <置き場>/<名>` と 出力に名指す (違反にしない)。
+- lint-platform tests: real_use が 本物の口と読む go の名前に NewStopSignal・NewPrivateFS・NewReadOnlyFS を足した (go/real.go の公開の関数と揃えた)。表と go/real.go を照らす test (TC-OUT-LINT-PLATFORM-REAL-LIST) を足した。
+- 利用する側がやる事: lint-platform/v0.6.0 を写す。testdata に .go の例を置く回り道 (.go.example 等) は 戻してよい。置き場の外の test が outside.NewStopSignal・NewPrivateFS・NewReadOnlyFS を呼んでいれば 新しく名指される (本物の口ゆえ mock へ替えるか 置き場へ移す)。

@@ -160,13 +160,16 @@ func worse(a, b int) int {
 }
 
 func check(root string, v naming.Vocab, stdout, stderr io.Writer) int {
-	entries, err := read(root)
+	entries, ignored, err := read(root)
 	if err != nil {
 		fmt.Fprintf(stderr, "lint-platform: %s を読めない (判定不能): %v\n", root, err)
 		return 3
 	}
 	r := naming.Check(entries, v)
 	base := strings.TrimSuffix(root, "/")
+	for _, n := range ignored {
+		fmt.Fprintf(stdout, "数えない %s/%s (go の command が package にしない名 = testdata・_ で始まる名。lib として検査しない)\n", base, n)
+	}
 	for _, f := range r.Warnings {
 		fmt.Fprintf(stdout, "警告 %s/%s\n", base, f)
 	}
@@ -182,14 +185,20 @@ func check(root string, v naming.Vocab, stdout, stderr io.Writer) int {
 }
 
 // read は 根の直下を読み 各 lib について 3 file の候補 (直下・src・lib) の在る物だけを集める。lib の中は 他を見ない。
-func read(root string) ([]naming.Entry, error) {
+// . で始まる名は 黙って外す。testdata と _ で始まる名は lib として数えず その名を返す (出力に名指す)。
+func read(root string) ([]naming.Entry, []string, error) {
 	des, err := os.ReadDir(root)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var out []naming.Entry
+	var ignored []string
 	for _, de := range des {
 		if strings.HasPrefix(de.Name(), ".") {
+			continue
+		}
+		if placement.GoIgnoredName(de.Name()) {
+			ignored = append(ignored, de.Name())
 			continue
 		}
 		e := naming.Entry{Name: de.Name(), Dir: de.IsDir()}
@@ -201,7 +210,7 @@ func read(root string) ([]naming.Entry, error) {
 						if st, err := os.Stat(filepath.Join(root, de.Name(), rel)); err == nil && !st.IsDir() && !slices.Contains(e.Found, rel) {
 							e.Found = append(e.Found, rel)
 						} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
-							return nil, err
+							return nil, nil, err
 						}
 					}
 				}
@@ -210,7 +219,7 @@ func read(root string) ([]naming.Entry, error) {
 		}
 		out = append(out, e)
 	}
-	return out, nil
+	return out, ignored, nil
 }
 
 func scaffold(root string, v naming.Vocab, rest []string, stdout, stderr io.Writer) int {
@@ -251,12 +260,15 @@ func scaffold(root string, v naming.Vocab, rest []string, stdout, stderr io.Writ
 // tests は repo の木を歩き 置き場の外の test が integration の印を持つか 本物の口を使えば名指す (marks・real_use)。
 // 歩かない dir (placement.SkipDir) と symlink の dir は 辿らない。印を読むのに要る file が読めなければ 判定不能 (path を名乗る)。
 func tests(repo string, d placement.Decl, stdout, stderr io.Writer) int {
-	files, unreadable, err := walk(repo, d)
+	files, unreadable, goIgnored, err := walk(repo, d)
 	if err != nil {
 		fmt.Fprintf(stderr, "lint-platform tests: %s を歩けない (判定不能): %v\n", repo, err)
 		return 3
 	}
 	r := placement.Check(files, d)
+	if goIgnored > 0 {
+		fmt.Fprintf(stdout, "読まない go の test の file %d 件 (go の command が package にしない dir = testdata・_ か . で始まる名 の下)\n", goIgnored)
+	}
 	unknowns := append(unreadable, r.Unknowns...)
 	for _, u := range unknowns {
 		fmt.Fprintf(stdout, "判定不能 %s\n", u)
@@ -277,14 +289,16 @@ func tests(repo string, d placement.Decl, stdout, stderr io.Writer) int {
 }
 
 // walk は 中身を読む要る file (placement.NeedsContent) だけを読んで返す。読めない file は 判定不能として返す。
-func walk(repo string, d placement.Decl) ([]placement.File, []placement.Unknown, error) {
+// go の command が package にしない dir の下の go の test の file は 読まずに 数だけを返す。
+func walk(repo string, d placement.Decl) ([]placement.File, []placement.Unknown, int, error) {
 	st, err := os.Stat(repo)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, 0, err
 	}
 	if !st.IsDir() {
-		return nil, nil, fmt.Errorf("%s は dir でない", repo)
+		return nil, nil, 0, fmt.Errorf("%s は dir でない", repo)
 	}
+	goIgnored := 0
 	var files []placement.File
 	var unknowns []placement.Unknown
 	err = filepath.WalkDir(repo, func(p string, de fs.DirEntry, err error) error {
@@ -313,6 +327,9 @@ func walk(repo string, d placement.Decl) ([]placement.File, []placement.Unknown,
 		case !de.Type().IsRegular():
 			return nil
 		}
+		if placement.GoIgnored(rel) && strings.HasSuffix(rel, "_test.go") {
+			goIgnored++
+		}
 		if !placement.NeedsContent(rel, d) {
 			return nil
 		}
@@ -324,5 +341,5 @@ func walk(repo string, d placement.Decl) ([]placement.File, []placement.Unknown,
 		files = append(files, placement.File{Path: rel, Content: b})
 		return nil
 	})
-	return files, unknowns, err
+	return files, unknowns, goIgnored, err
 }

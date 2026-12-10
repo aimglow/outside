@@ -17,7 +17,7 @@ const (
 
 // OutsideGoReal は outside の Go の部品が 本物を作る 公開の名前 (go/real.go)。
 var OutsideGoReal = []string{
-	"RunTool", "NewClock", "NewEnv", "NewFS", "NewProc", "NewWorkdir", "NewSysInfo", "NewIdGen", "NewRandom",
+	"RunTool", "NewClock", "NewEnv", "NewFS", "NewProc", "NewWorkdir", "NewSysInfo", "NewIdGen", "NewRandom", "NewStopSignal", "NewPrivateFS", "NewReadOnlyFS",
 }
 
 // OutsideTSPackages は outside の TS の部品の specifier (その下の path も含む)。
