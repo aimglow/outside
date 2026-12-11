@@ -251,9 +251,9 @@ func (f realFS) Stat(p string) (FileInfo, error) {
 		return FileInfo{}, err
 	}
 	if info.IsDir() {
-		return FileInfo{Name: path.Base(c), IsDir: true, Mode: info.Mode().Perm()}, nil
+		return FileInfo{Name: path.Base(c), IsDir: true, Mode: info.Mode().Perm(), ID: fileID(info)}, nil
 	}
-	return FileInfo{Name: path.Base(c), Size: info.Size(), Mode: info.Mode().Perm(), ModTime: info.ModTime()}, nil
+	return FileInfo{Name: path.Base(c), Size: info.Size(), Mode: info.Mode().Perm(), ModTime: info.ModTime(), ID: fileID(info)}, nil
 }
 
 func (f realFS) Remove(p string) error {
@@ -360,11 +360,11 @@ func (f realFS) Lstat(p string) (FileInfo, error) {
 	switch {
 	case info.Mode()&fs.ModeSymlink != 0:
 		// symlink の権限の bit は OS ごとに違い 使われない ∴ 0。
-		return FileInfo{Name: path.Base(c), IsSymlink: true}, nil
+		return FileInfo{Name: path.Base(c), IsSymlink: true, ID: fileID(info)}, nil
 	case info.IsDir():
-		return FileInfo{Name: path.Base(c), IsDir: true, Mode: info.Mode().Perm()}, nil
+		return FileInfo{Name: path.Base(c), IsDir: true, Mode: info.Mode().Perm(), ID: fileID(info)}, nil
 	}
-	return FileInfo{Name: path.Base(c), Size: info.Size(), Mode: info.Mode().Perm(), ModTime: info.ModTime()}, nil
+	return FileInfo{Name: path.Base(c), Size: info.Size(), Mode: info.Mode().Perm(), ModTime: info.ModTime(), ID: fileID(info)}, nil
 }
 
 func (f realFS) Rename(from, to string) error {

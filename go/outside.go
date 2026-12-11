@@ -86,7 +86,18 @@ type FileInfo struct {
 	// ModTime は file の最終更新時刻 (書けば その時の時刻)。dir と Lstat が見た symlink は 零の時刻
 	// (dir の時刻は 中の出入りで動くので 持たない)。Stat は 辿った先の file の時刻。
 	ModTime time.Time
+	// ID は 実体の識別 (同じ device の同じ inode なら 同じ値)。symlink・相対 path・hard link を経ても 同じ実体なら 等しい。
+	// 別の FS (別の根) の FileInfo とも比べられる。Lstat が見た symlink は symlink 自身の識別。零は 識別を持たない OS (判定不能)。
+	ID FileID
 }
+
+// FileID は 実体の識別 (device と inode)。比べられる値。零の値は 識別が無い = 同じかを決められない。
+type FileID struct {
+	Dev, Ino uint64
+}
+
+// Known は 識別を持つ (零でない) かを返す。零の時は 同じ実体かを決められない (判定不能として扱う)。
+func (id FileID) Known() bool { return id != FileID{} }
 
 // FS は 宣言した根の下の file を読む・書く・一覧する。
 // 新しく作る file と dir の権限は FS を作る時に決まる (NewFS = file 0644・dir 0755、NewPrivateFS = file 0600・dir 0700)。

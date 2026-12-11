@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/aimglow/outside/go"
@@ -44,6 +45,38 @@ type fsState struct {
 	// mtimes は file の最終更新時刻 (dir と symlink は持たない)。clock が在れば 書いた時に その今、無ければ 零の時刻。
 	mtimes map[string]time.Time
 	clock  outside.Clock
+	// ids は file・dir・symlink の識別 (作った時に 新しい値。書き直し・Rename は保つ)。
+	ids map[string]outside.FileID
+}
+
+// mockDev は mock の識別の device。inode は 全ての mock の FS で 通しで配る
+// (別の木の file が 同じ識別にならない = real の 別の根と同じ)。値そのものは 作った順で変わる (等しいかだけを見る)。
+const mockDev = 1
+
+var mockIno atomic.Uint64
+
+// fresh は r に 新しい識別を配る (作った時だけ呼ぶ)。
+func (f *FS) fresh(r string) {
+	f.st.ids[r] = outside.FileID{Dev: mockDev, Ino: mockIno.Add(1)}
+}
+
+// SetID は file p の識別を id にする (test が hard link を宣言する。中身は共有しない。symlink は辿る)。file でなければ 誤り。
+func (f *FS) SetID(p string, id outside.FileID) error {
+	c, err := rule.CleanRel(p)
+	if err != nil {
+		return err
+	}
+	f.st.mu.Lock()
+	defer f.st.mu.Unlock()
+	r, err := f.resolve(c, true)
+	if err != nil {
+		return err
+	}
+	if _, ok := f.st.files[r]; !ok {
+		return pathErr("setid", c, errors.New("file でない"))
+	}
+	f.st.ids[r] = id
+	return nil
 }
 
 // WithClock は 書いた file の ModTime を clock の今にする (無ければ 零の時刻)。同じ木の View も 同じ clock を使う。f を返す。
@@ -122,8 +155,10 @@ func newFS(tree Tree, filePerm, dirPerm fs.FileMode) (*FS, error) {
 		links:  map[string]string{},
 		perms:  map[string]fs.FileMode{".": dirPerm},
 		mtimes: map[string]time.Time{},
+		ids:    map[string]outside.FileID{},
 	}
 	f := &FS{st: st, filePerm: filePerm, dirPerm: dirPerm}
+	f.fresh(".")
 	keys := make([]string, 0, len(tree))
 	for k := range tree {
 		keys = append(keys, k)
@@ -162,6 +197,7 @@ func (f *FS) mkdirAll(p string) error {
 		if !f.st.dirs[d] {
 			f.st.dirs[d] = true
 			f.st.perms[d] = f.dirPerm
+			f.fresh(d)
 		}
 	}
 	return nil
@@ -177,6 +213,7 @@ func (f *FS) put(p string, data []byte) error {
 	}
 	f.st.files[p] = append([]byte(nil), data...)
 	f.st.perms[p] = f.filePerm
+	f.fresh(p)
 	f.touch(p)
 	return nil
 }
@@ -259,6 +296,7 @@ func (f *FS) write(op, c string, data []byte, appendMode bool) error {
 	f.st.files[r] = append(out, data...)
 	if !existed {
 		f.st.perms[r] = f.filePerm
+		f.fresh(r)
 	}
 	f.touch(r)
 	return nil
@@ -348,10 +386,10 @@ func (f *FS) Stat(p string) (outside.FileInfo, error) {
 		return outside.FileInfo{}, err
 	}
 	if data, ok := f.st.files[r]; ok {
-		return outside.FileInfo{Name: path.Base(c), Size: int64(len(data)), Mode: f.st.perms[r], ModTime: f.st.mtimes[r]}, nil
+		return outside.FileInfo{Name: path.Base(c), Size: int64(len(data)), Mode: f.st.perms[r], ModTime: f.st.mtimes[r], ID: f.st.ids[r]}, nil
 	}
 	if f.st.dirs[r] {
-		return outside.FileInfo{Name: path.Base(c), IsDir: true, Mode: f.st.perms[r]}, nil
+		return outside.FileInfo{Name: path.Base(c), IsDir: true, Mode: f.st.perms[r], ID: f.st.ids[r]}, nil
 	}
 	return outside.FileInfo{}, pathErr("stat", c, fs.ErrNotExist)
 }
@@ -477,13 +515,13 @@ func (f *FS) Lstat(p string) (outside.FileInfo, error) {
 		return outside.FileInfo{}, err
 	}
 	if _, ok := f.st.links[r]; ok {
-		return outside.FileInfo{Name: path.Base(c), IsSymlink: true}, nil
+		return outside.FileInfo{Name: path.Base(c), IsSymlink: true, ID: f.st.ids[r]}, nil
 	}
 	if data, ok := f.st.files[r]; ok {
-		return outside.FileInfo{Name: path.Base(c), Size: int64(len(data)), Mode: f.st.perms[r], ModTime: f.st.mtimes[r]}, nil
+		return outside.FileInfo{Name: path.Base(c), Size: int64(len(data)), Mode: f.st.perms[r], ModTime: f.st.mtimes[r], ID: f.st.ids[r]}, nil
 	}
 	if f.st.dirs[r] {
-		return outside.FileInfo{Name: path.Base(c), IsDir: true, Mode: f.st.perms[r]}, nil
+		return outside.FileInfo{Name: path.Base(c), IsDir: true, Mode: f.st.perms[r], ID: f.st.ids[r]}, nil
 	}
 	return outside.FileInfo{}, pathErr("lstat", c, fs.ErrNotExist)
 }
@@ -549,12 +587,16 @@ func (f *FS) Rename(from, to string) error {
 		delete(f.st.perms, rf)
 		f.st.mtimes[rt] = f.st.mtimes[rf]
 		delete(f.st.mtimes, rf)
+		f.st.ids[rt] = f.st.ids[rf]
+		delete(f.st.ids, rf)
 		return nil
 	case isLink:
 		delete(f.st.links, rf)
 		delete(f.st.files, rt)
 		delete(f.st.perms, rt)
 		f.st.links[rt] = target
+		f.st.ids[rt] = f.st.ids[rf]
+		delete(f.st.ids, rf)
 		return nil
 	}
 	if dstFile || dstLink {
@@ -591,6 +633,16 @@ func (f *FS) Rename(from, to string) error {
 	}
 	for name, m := range mtimes {
 		f.st.mtimes[name] = m
+	}
+	ids := map[string]outside.FileID{}
+	for name, id := range f.st.ids {
+		if rule.Within(name, rf) {
+			ids[moved(name)] = id
+			delete(f.st.ids, name)
+		}
+	}
+	for name, id := range ids {
+		f.st.ids[name] = id
 	}
 	perms := map[string]fs.FileMode{}
 	for name, m := range f.st.perms {
@@ -690,6 +742,7 @@ func (f *FS) Symlink(target, link string) error {
 		return pathErr("symlink", c, fs.ErrNotExist)
 	}
 	f.st.links[r] = target
+	f.fresh(r)
 	return nil
 }
 

@@ -385,3 +385,10 @@ exit = 0 違反なし / 1 違反あり / 3 読めない (判定不能)。
 - 頼みのうち SysInfo.TempDir は 足さない (REQ-OUT-WORKDIR = system の一時置き場を前提にしない。lint-go も os.TempDir を落とす)。作業場は Workdir、環境変数 TMPDIR の値が要るなら Env.Lookup。
 - lint-platform: real_use が 本物の口と読む go の名前に NewSession を足した。
 - 利用する側がやる事: outside.Proc・outside.FS の FileInfo を自前で扱う所は Start を足す・FileInfo の比べで ModTime を考える (== で比べている所は 時刻を外す)。go/v0.23.0 と lint-platform/v0.8.0 を一緒に写す。
+
+## go/v0.24.0 (2026-12-12)
+
+- go: FileInfo に `ID FileID` (`FileID{Dev, Ino uint64}`、比べられる値) を足した。実体の識別 = 同じ device の同じ inode なら 等しい。symlink を辿った Stat・相対 path・hard link・Rename・書き直しで 変わらない。別の根の FS の FileInfo とも比べられる (配置先の file が 動いている自分の実行 file かは SysInfo.Executable の dir を根にした FS の Stat と比べる)。ccark #9970 の頼み。
+  - Lstat が見た symlink は symlink 自身の識別。unix でない OS は 零 = `FileID.Known()` が false = 同じかを決められない (判定不能として扱う)。
+  - mock は file・dir・symlink を作った時に 新しい識別を配り (別の木とも重ならない)、Rename と書き直しで保つ。`(*FS).SetID(path, id)` で hard link を宣言する (中身は共有しない)。
+- 利用する側がやる事: FileInfo を == で比べている所は ID と ModTime を外す (時刻と識別は 書くたび・木ごとに変わる)。

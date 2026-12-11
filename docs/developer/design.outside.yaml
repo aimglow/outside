@@ -163,6 +163,9 @@ ports:
         Stat・Lstat の FileInfo.Mode は 権限の bit (fs.FileMode の Perm)。
         FileInfo.ModTime は file の最終更新時刻 (書けば その時の時刻・Rename は保つ)。dir と Lstat が見た symlink は 零の時刻 (dir の時刻は 中の出入りで動くので 持たない)。
         Stat は 辿った先の file の時刻。IOFS の ModTime も 同じ値。
+        FileInfo.ID (FileID = Dev・Ino) は 実体の識別。同じ device の同じ inode なら 等しい (symlink を辿った Stat・相対 path・hard link・Rename の後も同じ。書き直しも同じ)。
+        別の根の FS の FileInfo とも比べられる (配置先の file が 動いている自分の実行 file かを SysInfo.Executable の dir を根にした FS の Stat と比べる)。
+        Lstat が見た symlink は symlink 自身の識別。識別を持たない OS (unix でない) は 零 = FileID.Known() が false = 同じかを決められない (判定不能として扱い 同じとも違うとも言わない)。
         symlink を辿る操作 (ReadFile・Stat・Open 等) は 根の中に解ける target だけを辿る (real は os.Root、mock は 同じ規則で memory の木を辿る)。
       mock: memory の上の木。作った file と dir の権限を FS の作り方 (既定 か private) に従って記録し Stat・Lstat の Mode で返す。
     - name: Proc

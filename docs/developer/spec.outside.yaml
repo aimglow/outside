@@ -64,6 +64,18 @@ cases:
       mock は 書いた時の clock の今、Advance の後の AppendFile で 動いた今、SetModTime の値、Rename で保つ、clock 無しは 零の時刻。
       両方で dir と symlink の Lstat は 零の時刻、symlink の Stat は 先の file の時刻、IOFS の ModTime は Stat と同じ。
 
+  - id: TC-OUT-FS-ID
+    requirement: REQ-OUT-CONTRACT
+    behavior: >
+      FileInfo.ID は 同じ実体なら等しく 違う実体なら違う。symlink の Stat・相対 path・hard link・Rename・書き直しで 変わらない。
+      Lstat の symlink は symlink 自身の識別。別の FS (同じ根の 2 つ目・別の木) とも比べられる。mock は SetID で hard link を宣言する。
+    input: >
+      a.txt・b.txt・symlink l → a.txt・dir d / d/../a.txt / a.txt を c.txt へ Rename して 書き直す / hard link h.txt → c.txt (real = os.Link、mock = SetID) /
+      real = 同じ dir を根にした 2 つ目の FS の Stat / mock = 別の木の FS の file
+    expect: >
+      a と l と d/../a は 同じ識別 (Known)。a と b・l の Lstat・d は 違う。Rename と書き直しの後の c は 前の a と同じ。h は c と同じ。
+      real の 2 つ目の FS の c は 同じ識別。mock の 別の木の file は 違う識別。
+
   - id: TC-OUT-FS-SYMLINK
     requirement: REQ-OUT-CONTRACT
     behavior: Symlink・Readlink が real と mock で同じ振る舞いをする。
