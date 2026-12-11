@@ -152,6 +152,25 @@ func TestFSPerm_TC_OUT_FS_PERM_mock(t *testing.T) {
 		}
 		permContract(t, f, 0o600, 0o700)
 	})
+	t.Run("exec", func(t *testing.T) {
+		// TC-OUT-FS-EXEC (mock): NewExecFS と 同じ木の ExecView は file 0755・dir 0755。tree で宣言した物も同じ。
+		f, err := outsidemock.NewExecFS(outsidemock.Tree{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		permContract(t, f, 0o755, 0o755)
+		d, err := outsidemock.NewFS(outsidemock.Tree{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		permContract(t, d.ExecView(), 0o755, 0o755)
+		e, err := outsidemock.NewExecFS(outsidemock.Tree{"bin/fake-go": "#!/bin/sh\n"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantMode(t, e, "bin/fake-go", 0o755)
+		wantMode(t, e, "bin", 0o755)
+	})
 	t.Run("cross", func(t *testing.T) {
 		f, err := outsidemock.NewFS(outsidemock.Tree{})
 		if err != nil {

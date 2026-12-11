@@ -355,3 +355,10 @@ exit = 0 違反なし / 1 違反あり / 3 読めない (判定不能)。
 - lint-platform check: 置き場の直下の testdata と 名が _ で始まる dir を lib として数えない。数えなかった名は `数えない <置き場>/<名>` と 出力に名指す (違反にしない)。
 - lint-platform tests: real_use が 本物の口と読む go の名前に NewStopSignal・NewPrivateFS・NewReadOnlyFS を足した (go/real.go の公開の関数と揃えた)。表と go/real.go を照らす test (TC-OUT-LINT-PLATFORM-REAL-LIST) を足した。
 - 利用する側がやる事: lint-platform/v0.6.0 を写す。testdata に .go の例を置く回り道 (.go.example 等) は 戻してよい。置き場の外の test が outside.NewStopSignal・NewPrivateFS・NewReadOnlyFS を呼んでいれば 新しく名指される (本物の口ゆえ mock へ替えるか 置き場へ移す)。
+
+## go/v0.21.0・lint-platform/v0.7.0 (2026-12-11)
+
+- go: 実行 file を置く FS `NewExecFS(root)` を足した。作る file は 0755・dir は 0755 (umask に依らない。既に在る file の権限は変えない)。test が PATH や差込点に置く 偽の program の script 等。mock = `outsidemock.NewExecFS(tree)` と 同じ木を 0755 で作る `(*FS).ExecView()`。ccark #9970 の頼み。
+  - 確かめ (TC-OUT-FS-EXEC): real と mock で 同じ Mode。real で書いた #!/bin/sh の script を Proc で起こせる。
+- lint-platform: real_use が 本物の口と読む go の名前に NewExecFS を足した (go/real.go と照らす test が揃いを確かめる)。
+- 利用する側がやる事: go/v0.21.0 と lint-platform/v0.7.0 を写す。outside.FS を返す口を自前で並べている所は 足すだけ。置き場の外の test が outside.NewExecFS を呼べば 本物の口として名指される (mock は outsidemock.NewExecFS)。

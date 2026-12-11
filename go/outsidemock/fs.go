@@ -58,6 +58,14 @@ func NewReadOnlyFS(tree Tree) (*FS, error) {
 	return newFS(tree, 0o444, 0o755)
 }
 
+// NewExecFS は tree から 実行 file を置く FS を作る。作る file は 0755・dir は 0755 (tree で宣言した物も同じ)。
+func NewExecFS(tree Tree) (*FS, error) {
+	return newFS(tree, 0o755, 0o755)
+}
+
+// ExecView は 同じ木を file 0755・dir 0755 で作る FS を返す (real で 同じ根に NewExecFS を作るのと同じ)。記録は別。
+func (f *FS) ExecView() *FS { return &FS{st: f.st, filePerm: 0o755, dirPerm: 0o755} }
+
 // ReadOnlyView は 同じ木を file 0444・dir 0755 で作る FS を返す (real で 同じ根に NewReadOnlyFS を作るのと同じ)。記録は別。
 func (f *FS) ReadOnlyView() *FS { return &FS{st: f.st, filePerm: 0o444, dirPerm: 0o755} }
 

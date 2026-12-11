@@ -101,6 +101,12 @@ func NewReadOnlyFS(root string) (FS, error) {
 	return newRealFS(root, 0o444, 0o755)
 }
 
+// NewExecFS は root を根とする 実行 file を置く口を返す。作る file は 0755・dir は 0755
+// (test が PATH や差込点に置く 偽の program の script 等)。root 自身の権限は変えない。
+func NewExecFS(root string) (FS, error) {
+	return newRealFS(root, 0o755, 0o755)
+}
+
 func newRealFS(root string, filePerm, dirPerm fs.FileMode) (FS, error) {
 	info, err := os.Stat(root)
 	if err != nil {

@@ -44,6 +44,13 @@ cases:
     mocks: real は test が作った dir だけを根にする (root の user で走る時は OS が権限を見ないので 上書きの確かめを飛ばし 飛ばした事を名乗る)
     expect: real と mock で 同じ Mode・同じ誤り・中身が最初に書いた物のまま。
 
+  - id: TC-OUT-FS-EXEC
+    requirement: REQ-OUT-CONTRACT
+    behavior: NewExecFS の FS が作る file は 0755・dir は 0755。既に在る file への書き込みは 権限を変えない。real で書いた script は Proc で起こせる。
+    input: TC-OUT-FS-PERM と同じ組 (WriteFile・AppendFile・MkdirAll・在る file の書き直し) / real だけ = #!/bin/sh の script を書き Proc で起こす
+    mocks: real は test が作った dir だけを根にし umask を 077 と 022 にして確かめる。mock は NewExecFS と 同じ木の ExecView
+    expect: real と mock で 同じ Mode。real の script は 起きて 書いた出力を返す。
+
   - id: TC-OUT-FS-SYMLINK
     requirement: REQ-OUT-CONTRACT
     behavior: Symlink・Readlink が real と mock で同じ振る舞いをする。

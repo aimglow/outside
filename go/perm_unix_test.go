@@ -168,3 +168,35 @@ func TestRealFS_TC_OUT_FS_READONLY(t *testing.T) {
 	}
 	readOnlyContract(t, ro, def, check)
 }
+
+// TC-OUT-FS-EXEC (real): NewExecFS の FS が作る file は 0755・dir は 0755 (umask に依らない)。書いた script は Proc で起こせる。
+func TestFSExec_TC_OUT_FS_EXEC_real(t *testing.T) {
+	for _, mask := range []int{0o077, 0o022} {
+		t.Run(fmt.Sprintf("umask%03o", mask), func(t *testing.T) {
+			base := testDir(t)
+			withUmask(t, mask, func() {
+				ex, err := outside.NewExecFS(subDir(t, base, "exec"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				permContract(t, ex, 0o755, 0o755)
+			})
+		})
+	}
+	root := subDir(t, testDir(t), "bin")
+	ex, err := outside.NewExecFS(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ex.WriteFile("fake-go", []byte("#!/bin/sh\necho fake \"$1\"\n")); err != nil {
+		t.Fatal(err)
+	}
+	p := outside.NewProc(map[string]string{"fake-go": filepath.Join(root, "fake-go")})
+	res, err := p.Run(t.Context(), outside.Cmd{Name: "fake-go", Args: []string{"version"}})
+	if err != nil {
+		t.Fatalf("NewExecFS で書いた script を起こせない: %v", err)
+	}
+	if got := string(res.Stdout); got != "fake version\n" || res.ExitCode != 0 {
+		t.Errorf("script の結果 = %q exit %d (want \"fake version\\n\" と 0)", got, res.ExitCode)
+	}
+}
