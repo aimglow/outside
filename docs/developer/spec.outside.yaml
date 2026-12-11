@@ -51,6 +51,19 @@ cases:
     mocks: real は test が作った dir だけを根にし umask を 077 と 022 にして確かめる。mock は NewExecFS と 同じ木の ExecView
     expect: real と mock で 同じ Mode。real の script は 起きて 書いた出力を返す。
 
+  - id: TC-OUT-FS-MODTIME
+    requirement: REQ-OUT-CONTRACT
+    behavior: >
+      FileInfo.ModTime は file の最終更新時刻。書くと その時の時刻 (real = OS の時刻、mock = WithClock の clock の今・無ければ 零の時刻)。
+      Rename は保つ。dir と Lstat が見た symlink は 零の時刻。Stat は 辿った先。IOFS の ModTime も同じ。mock は SetModTime で 古い file を宣言できる。
+    input: >
+      real = test が作った dir に WriteFile (前後の今で挟む) / os.Chtimes で 2001 年にした file の Stat と AppendFile / 2002 年の file の Rename / symlink /
+      mock = clock を 2026-01-01 にした FS に WriteFile・Advance の後に AppendFile / SetModTime 2001 年 / Rename / symlink / clock の無い FS
+    expect: >
+      real は 書いた file の ModTime が 前後の今の間 (file system の刻みの 2 秒の幅)、Chtimes の値を そのまま返し AppendFile で 今へ動く、Rename で保つ。
+      mock は 書いた時の clock の今、Advance の後の AppendFile で 動いた今、SetModTime の値、Rename で保つ、clock 無しは 零の時刻。
+      両方で dir と symlink の Lstat は 零の時刻、symlink の Stat は 先の file の時刻、IOFS の ModTime は Stat と同じ。
+
   - id: TC-OUT-FS-SYMLINK
     requirement: REQ-OUT-CONTRACT
     behavior: Symlink・Readlink が real と mock で同じ振る舞いをする。
@@ -99,6 +112,26 @@ cases:
     expect: >
       子の置き換わる前の pid と 置き換わった後の pid が同じ。置き換わった後の環境は A=1・C=3 が在り B が無い。
       誤りの組は real と mock で 同じ誤り (宣言に無い名前は ErrUndeclaredProgram)。mock の Execs に 記録した Cmd。宣言の名前の mock の Exec は nil。
+
+  - id: TC-OUT-PROC-START
+    requirement: REQ-OUT-CONTRACT
+    behavior: >
+      Start は 子を 新しい session で起こし 待たずに pid を返す。子の標準入力は 無く、標準出力と標準誤りは out の path の file の末尾に足される。
+      宣言に無い名前は ErrUndeclaredProgram、使わない field・根の外の path・real でない FS (real だけ) は 誤り。mock は 記録し 決めた pid を返し file を作る。
+    input: >
+      real = helper (この test の実行 file) を Start で起こす。helper は pid・process group・標準入力の読みの結果を書き 印の file が置かれるまで待って 終わる。
+      out の file には 前から 1 行在る (末尾に足す事を確かめる)。誤り = 宣言に無い名前 / Stdin 等 / ../x の path / mock の FS (real に渡す)。
+    expect: >
+      Start が 印の前に戻り その時 子が生きている。子の pid = 返った pid、process group = pid (新しい session の頭)、標準入力は すぐ EOF。
+      file は 前の 1 行の後に 子の標準出力と標準誤りの行。mock は 1001・1002 を返し Starts に Cmd と path、out に file が出来る。誤りの組は real と mock で同じ。
+
+  - id: TC-OUT-SESSION-DETACH
+    requirement: REQ-OUT-CONTRACT
+    behavior: Detach の後 この process の標準出力・標準誤りは out の file の末尾へ行き 標準入力は EOF、SIGHUP で終わらない。mock は 記録し file を作る。
+    input: real = helper を pipe の標準入力・標準出力で起こし helper が Detach の後に 書き・標準入力を読み・自分へ SIGHUP を送り・また書く。mock = 同じ path と ../x
+    expect: >
+      helper は exit 0。親の pipe には Detach の後の出力が来ない。file に Detach の後の 標準出力・標準誤り・SIGHUP の後の行 が在り 標準入力は EOF。
+      mock は Detaches に path、out に file。../x は real と mock で 誤り。
 
   - id: TC-OUT-SYSINFO-ISTTY
     requirement: REQ-OUT-CONTRACT

@@ -4,7 +4,9 @@ package outside
 
 import (
 	"errors"
+	"os"
 	"os/exec"
+	"syscall"
 	"time"
 )
 
@@ -21,4 +23,14 @@ func (*killGroup) finish() {}
 // execProcess は unix でない OS では 誤り (process を置き換える exec(2) を持たない)。
 func execProcess(string, []string, []string) error {
 	return errors.New("Exec は unix でない OS では使えない")
+}
+
+// newSessionAttr は unix でない OS では 誤り (新しい session を持たない)。
+func newSessionAttr() (*syscall.SysProcAttr, error) {
+	return nil, errors.New("Start は unix でない OS では使えない")
+}
+
+// detachProcess は unix でない OS では 誤り。
+func detachProcess(_, _ *os.File) error {
+	return errors.New("Detach は unix でない OS では使えない")
 }

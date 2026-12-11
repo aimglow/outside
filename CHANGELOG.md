@@ -372,3 +372,16 @@ exit = 0 違反なし / 1 違反あり / 3 読めない (判定不能)。
 - go: SysInfo.IsTTY の real を 端末の ioctl (isatty) で決める形にした。/dev/null と pipe は false、pty は true。端末の ioctl を持たない OS (darwin・BSD・linux の外) は 文字 device かで答える。
 - 頼みのうち Env.Environ (環境の全体の一覧) は 足さない (設計の Env の rule = 宣言した名前だけを読ませる絞りを迂回させない)。親の環境を継がせる置き換えは 上の Exec の Env・Unset で書ける。
 - 利用する側がやる事: outside.Proc を自前で実装している型は Exec を足す。syscall.Exec を直に呼んでいる所は Set.Proc.Exec へ。IsTTY が /dev/null で true を返す事に頼っていた所は 無いかを確かめる。
+
+## go/v0.23.0・lint-platform/v0.8.0 (2026-12-11)
+
+- go: Proc に `Start(cmd Cmd, out FS, path string) (pid int, err error)` を足した。子を 新しい session (setsid) で起こし 終わりを待たずに pid を返す (親が止まっても 子は残る)。ccark #9970 の頼み。
+  - 子の標準入力は 無し (/dev/null)、標準出力と標準誤りは out の path の file の末尾へ足す (無ければ out の権限で作る)。out は real の FS (NewFS 等・RunTool の FS・Workdir の FS) に限る。path は out の根の中。
+  - 使う field は Name・Args・Env・Unset・Dir (環境は Run と同じ組み方)。他の field は 誤り。子の終わりは 親の中で待って片付ける。宣言に無い名前は ErrUndeclaredProgram。unix でない OS では 誤り。
+  - mock = `outsidemock.Proc.Start` は 記録して (`Starts()` = Cmd・Path・Pid) out の file を作り pid を 1001 から 呼んだ順に返す。
+- go: 口 `Session` (`Set.Session`・`Base.Session`、real = `outside.NewSession()`、mock = `outsidemock.NewSession()`) を足した。`Detach(out FS, path string) error` は SIGHUP と SIGPIPE を無視し 標準入力を /dev/null に、標準出力と標準誤りを out の path の file の末尾に向け直す (process 全体・戻せない)。
+  - 新しい session (setsid) は 作らない: process group の頭 (shell や tmux の pane から起こした command) では setsid が EPERM で失敗するため。新しい session の子は Proc.Start。mock は 記録して (`Detaches()`) file を作り nil。
+- go: FileInfo に `ModTime time.Time` を足した (file の最終更新時刻。dir と Lstat の symlink は 零の時刻。IOFS の ModTime も同じ値)。mock は `WithClock(clock)` を渡すと 書いた時に その今 (無ければ 零の時刻)、`SetModTime(path, t)` で 古い file を宣言できる。Rename は 時刻を保つ。ccark #9970 の頼み。
+- 頼みのうち SysInfo.TempDir は 足さない (REQ-OUT-WORKDIR = system の一時置き場を前提にしない。lint-go も os.TempDir を落とす)。作業場は Workdir、環境変数 TMPDIR の値が要るなら Env.Lookup。
+- lint-platform: real_use が 本物の口と読む go の名前に NewSession を足した。
+- 利用する側がやる事: outside.Proc・outside.FS の FileInfo を自前で扱う所は Start を足す・FileInfo の比べで ModTime を考える (== で比べている所は 時刻を外す)。go/v0.23.0 と lint-platform/v0.8.0 を一緒に写す。

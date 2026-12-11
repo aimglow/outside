@@ -15,12 +15,13 @@ var designPorts = map[string][]string{
 	"Clock":      {"Now", "Sleep", "NewTimer", "NewTicker", "After"},
 	"Env":        {"Lookup", "Set", "Unset"},
 	"FS":         {"ReadFile", "WriteFile", "ReadDir", "Stat", "Remove", "Open", "AppendFile", "MkdirAll", "Lstat", "Rename", "RemoveAll", "Symlink", "Readlink"},
-	"Proc":       {"Run", "LookPath", "Exec"},
+	"Proc":       {"Run", "LookPath", "Exec", "Start"},
 	"Workdir":    {"New", "Path", "Cleanup", "FS"},
 	"SysInfo":    {"Hostname", "HomeDir", "ConfigDir", "CacheDir", "Getwd", "Executable", "Pid", "Ppid", "IsTTY"},
 	"IdGen":      {"NewID"},
 	"Random":     {"Read"},
 	"StopSignal": {"Watch"},
+	"Session":    {"Detach"},
 }
 
 func sorted(names []string) []string {

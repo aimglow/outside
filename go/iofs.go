@@ -86,8 +86,8 @@ func (i fileInfo) Mode() fs.FileMode {
 	return i.info.Mode
 }
 
-// ModTime は outside の FS が時刻を持たない ∴ 零の時刻。
-func (i fileInfo) ModTime() time.Time { return time.Time{} }
+// ModTime は FileInfo.ModTime (dir は 零の時刻)。
+func (i fileInfo) ModTime() time.Time { return i.info.ModTime }
 func (i fileInfo) IsDir() bool        { return i.info.IsDir }
 func (i fileInfo) Sys() any           { return nil }
 

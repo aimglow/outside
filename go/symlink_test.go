@@ -39,12 +39,12 @@ func fsSymlinkContract(t *testing.T, f outside.FS, abs string) {
 
 	// 根の中の file を指す link を作る。Lstat は 辿らず名乗り Stat・ReadFile・Open は 辿る。
 	must(f.Symlink("t/a.txt", "l"))
-	if info, err := f.Lstat("l"); err != nil || info != (outside.FileInfo{Name: "l", IsSymlink: true}) {
+	if info, err := f.Lstat("l"); err != nil || noTime(info) != (outside.FileInfo{Name: "l", IsSymlink: true}) {
 		t.Errorf("Lstat(l) = %+v, %v", info, err)
 	}
 	readlink("l", "t/a.txt")
 	read("l", "A")
-	if info, err := f.Stat("l"); err != nil || info != (outside.FileInfo{Name: "l", Size: 1, Mode: 0o644}) {
+	if info, err := f.Stat("l"); err != nil || noTime(info) != (outside.FileInfo{Name: "l", Size: 1, Mode: 0o644}) {
 		t.Errorf("Stat(l) = %+v, %v (辿った先を返す)", info, err)
 	}
 

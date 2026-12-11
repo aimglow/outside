@@ -161,11 +161,13 @@ ports:
         実行 file を置く FS (NewExecFS) = file 0755・dir 0755 (test が PATH や差込点に置く 偽の program の script 等)。持ち主の書く bit が無い 既に在る file への WriteFile・AppendFile は fs.ErrPermission (real は OS が止める。mock も同じ誤り。どの作り方の FS から書いても同じ)。
         呼び出しごとに権限を渡す口は持たない (渡し忘れで秘密が 0644 で書かれる形を作らない)。既に在る file を WriteFile・AppendFile しても 権限は変えない。
         Stat・Lstat の FileInfo.Mode は 権限の bit (fs.FileMode の Perm)。
+        FileInfo.ModTime は file の最終更新時刻 (書けば その時の時刻・Rename は保つ)。dir と Lstat が見た symlink は 零の時刻 (dir の時刻は 中の出入りで動くので 持たない)。
+        Stat は 辿った先の file の時刻。IOFS の ModTime も 同じ値。
         symlink を辿る操作 (ReadFile・Stat・Open 等) は 根の中に解ける target だけを辿る (real は os.Root、mock は 同じ規則で memory の木を辿る)。
       mock: memory の上の木。作った file と dir の権限を FS の作り方 (既定 か private) に従って記録し Stat・Lstat の Mode で返す。
     - name: Proc
-      does: 宣言した名前の program を起こし 結果を返す。この process を 宣言した program で置き換える。
-      methods: [Run, LookPath, Exec]
+      does: 宣言した名前の program を起こし 結果を返す。この process を 宣言した program で置き換える。待たずに 切り離した子を起こす。
+      methods: [Run, LookPath, Exec, Start]
       rule: >
         Cmd.KillGroup が true なら 子を 新しい process group で起こし ctx が終わった時 group 全体 (孫まで) へ SIGTERM、Cmd.KillGrace (0 なら 5s) の後に まだ居れば SIGKILL を送る。
         false なら 今までどおり 子だけを止める。ctx の終わりで止めた時は Result.Killed = true で 誤りは ctx の誤りを包む (子が自分で終えた時は Killed = false)。
@@ -184,7 +186,13 @@ ports:
         使う field は Name・Args・Env・Unset だけ。Dir・Stdin・StdoutLimit・KillGroup・KillGrace・Stdout・Stderr を渡すのは 誤り (置き換えない。黙って捨てない)。
         置き換えに成功すれば 戻らない。戻るのは 置き換えられない時だけで 誤りを返す (宣言に無い名前は ErrUndeclaredProgram)。unix でない OS では 誤り。
         RunTool の渡す Proc は 宣言 (programs) に無い名前の Exec を ErrUndeclaredProgram で止める。
+        Start(cmd, out, path) は 子を 新しい session (setsid) で起こし 終わりを待たずに 子の pid を返す (親が止まっても 子は残る)。
+        子の標準入力は 無し (/dev/null)、標準出力と標準誤りは out (FS) の path の file の末尾へ足す (無ければ out の権限で作る。親の dir は 無ければ作る)。
+        out は real の FS (NewFS 等・RunTool の FS・Workdir の FS) に限る (子へ渡す OS の file が要る)。path は out の根の中 (根の外は 誤り)。
+        環境変数は Run の子と同じ組み方。使う field は Name・Args・Env・Unset・Dir。Stdin・StdoutLimit・KillGroup・KillGrace・Stdout・Stderr を渡すのは 誤り (子を起こさない)。
+        子の終わりは 親の中で待って片付ける (zombie を残さない)。unix でない OS では 誤り。宣言に無い名前は ErrUndeclaredProgram (RunTool の Proc も同じ)。
       mock: Exec は Cmd を記録し (Execs で読める) 置き換えた事として nil を返す (real は戻らない)。宣言に無い名前・使わない field の誤りは real と同じ。
+        Start は Cmd と path を記録し (Starts で読める) out の path の file を 無ければ作り (AppendFile で 空を足す) 決めた pid (1001 から 呼んだ順に 1 ずつ) を返す。誤りの組は real と同じ。
         起こされた Cmd (引数・Stdin・Env・Unset・Dir・KillGroup・KillGrace・Stdout・Stderr) を記録し (親の環境変数は読まない) 決めた結果を返す。
         Cmd.Stdout・Cmd.Stderr が在れば 決めた結果の Stdout・Stderr を その writer へ書き Result では 空にする (real と同じ形)。ctx を受ける関数を宣言でき ctx が終わった時は Killed = true と ctx の誤りを返す (実の process・実時間を使わない)。LookPath は 渡した path を返す (渡していない名前は 見つからない誤り)。
     - name: Workdir
@@ -201,6 +209,15 @@ ports:
         端末の ioctl を持たない OS (darwin・BSD・linux の外) では 文字 device かで答える。
         Ppid は 親の process の番号。lint-go が SysInfo を通せと言って落とす呼び出し (os.Hostname・Getpid・Getppid・Getwd・UserHomeDir・UserConfigDir・UserCacheDir) は 全て この口に受け先を持つ。
       mock: 渡した値を返す。渡していない値は 誤り (Hostname・HomeDir・ConfigDir・CacheDir・Getwd・Executable) か 0・false。
+    - name: Session
+      does: この process を 端末から切り離す (端末の pane が消えても 仕事を続ける)。
+      methods: [Detach]
+      rule: >
+        Detach(out, path) は SIGHUP と SIGPIPE を無視し 標準入力を /dev/null に、標準出力と標準誤りを out の path の file の末尾に 向け直す
+        (無ければ out の権限で作る。out は real の FS に限る。path は out の根の中)。process 全体に効き 戻せない。
+        新しい session (setsid) は 作らない: process group の頭の process (shell や tmux の pane から起こした command) では setsid が EPERM で失敗するため。
+        端末が消えた時に届く SIGHUP を無視し 端末の fd を持たなければ 仕事は続く。新しい session で 子を起こすのは Proc.Start。unix でない OS では 誤り。
+      mock: Detach は path を記録し (Detaches で読める) out の path の file を 無ければ作り nil を返す (process は変えない)。path の誤りは real と同じ。
     - name: IdGen
       does: 新しい ID を返す。
       methods: [NewID]
@@ -392,7 +409,7 @@ lint:
       real_use:
         test_files: go = *_test.go / ts = *.spec.* か *.test.* (ts・tsx・js・mjs) / dart = *_test.dart。
         outside:
-          go: import path github.com/aimglow/outside/go の selector (別名・dot import も解く。go/parser で読む) で RunTool・NewClock・NewEnv・NewFS・NewPrivateFS・NewReadOnlyFS・NewExecFS・NewProc・NewWorkdir・NewSysInfo・NewIdGen・NewRandom・NewStopSignal (go/real.go の公開の名前)。
+          go: import path github.com/aimglow/outside/go の selector (別名・dot import も解く。go/parser で読む) で RunTool・NewClock・NewEnv・NewFS・NewPrivateFS・NewReadOnlyFS・NewExecFS・NewSession・NewProc・NewWorkdir・NewSysInfo・NewIdGen・NewRandom・NewStopSignal (go/real.go の公開の名前)。
           ts: >
             specifier が @aimglow/outside-next・@aimglow/outside-angular (と その下の path) か libs/outside/next・libs/outside/angular を指す相対 path の import で
             名前が createReal で始まる物 (別名で受けても元の名で見る。* as の名前空間は 使う所の名前で見る)。import type は見ない。

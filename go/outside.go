@@ -83,6 +83,9 @@ type FileInfo struct {
 	IsSymlink bool
 	// Mode は 権限の bit (fs.FileMode の Perm の範囲)。Lstat が見た symlink は 0。
 	Mode fs.FileMode
+	// ModTime は file の最終更新時刻 (書けば その時の時刻)。dir と Lstat が見た symlink は 零の時刻
+	// (dir の時刻は 中の出入りで動くので 持たない)。Stat は 辿った先の file の時刻。
+	ModTime time.Time
 }
 
 // FS は 宣言した根の下の file を読む・書く・一覧する。
@@ -223,6 +226,18 @@ type Proc interface {
 	// 環境変数は Run の子と同じ (親の環境変数から Unset を外し Env を足した物)。使う field は Name・Args・Env・Unset だけで
 	// 他の field を渡すのは 誤り。成功すれば 戻らない。戻るのは 置き換えられない時だけ (誤りを返す)。unix でない OS では 誤り。
 	Exec(cmd Cmd) error
+	// Start は 子を 新しい session (setsid) で起こし 終わりを待たずに pid を返す (親が止まっても 子は残る)。
+	// 子の標準入力は 無し、標準出力と標準誤りは out の path の file の末尾へ足す (無ければ out の権限で作る)。out は real の FS に限る。
+	// 使う field は Name・Args・Env・Unset・Dir。他の field を渡すのは 誤り (子を起こさない)。unix でない OS では 誤り。
+	Start(cmd Cmd, out FS, path string) (pid int, err error)
+}
+
+// Session は この process を 端末から切り離す (端末の pane が消えても 仕事を続ける)。
+type Session interface {
+	// Detach は SIGHUP と SIGPIPE を無視し 標準入力を /dev/null に、標準出力と標準誤りを out の path の file の末尾に向け直す
+	// (無ければ out の権限で作る。out は real の FS に限る)。process 全体に効き 戻せない。新しい session は作らない
+	// (process group の頭では setsid が EPERM で失敗する。新しい session の子は Proc.Start)。unix でない OS では 誤り。
+	Detach(out FS, path string) error
 }
 
 // Workdir は 宣言した置き場の下に 作業場を作り 終わりに消す。
@@ -248,4 +263,5 @@ type Set struct {
 	IdGen      IdGen
 	Random     Random
 	StopSignal StopSignal
+	Session    Session
 }

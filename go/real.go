@@ -253,7 +253,7 @@ func (f realFS) Stat(p string) (FileInfo, error) {
 	if info.IsDir() {
 		return FileInfo{Name: path.Base(c), IsDir: true, Mode: info.Mode().Perm()}, nil
 	}
-	return FileInfo{Name: path.Base(c), Size: info.Size(), Mode: info.Mode().Perm()}, nil
+	return FileInfo{Name: path.Base(c), Size: info.Size(), Mode: info.Mode().Perm(), ModTime: info.ModTime()}, nil
 }
 
 func (f realFS) Remove(p string) error {
@@ -289,6 +289,33 @@ func (f realFS) Open(p string) (io.ReadCloser, error) {
 		return nil, &fs.PathError{Op: "open", Path: c, Err: errors.New("dir は読めない")}
 	}
 	return file, nil
+}
+
+// openAppend は p を 末尾に足す形で開いた OS の file を返す (無ければ filePerm で作り 親の dir も作る)。
+func (f realFS) openAppend(p string) (*os.File, error) {
+	r, c, err := f.open(p)
+	if err != nil {
+		return nil, err
+	}
+	defer r.Close()
+	if err := f.mkdirAll(r, path.Dir(c)); err != nil {
+		return nil, err
+	}
+	return f.openForWrite(r, c, os.O_APPEND)
+}
+
+// appendOpener は 子や この process の fd へ渡す OS の file を 末尾に足す形で開ける FS (real の FS と RunTool の FS)。
+type appendOpener interface {
+	openAppend(p string) (*os.File, error)
+}
+
+// openAppendFile は out の p を 末尾に足す形で開く。out が real の FS でなければ 誤り。
+func openAppendFile(out FS, p string) (*os.File, error) {
+	a, ok := out.(appendOpener)
+	if !ok {
+		return nil, errors.New("outside: out は real の FS でない (子や fd へ渡す OS の file を開けない)")
+	}
+	return a.openAppend(p)
 }
 
 func (f realFS) AppendFile(p string, data []byte) error {
@@ -337,7 +364,7 @@ func (f realFS) Lstat(p string) (FileInfo, error) {
 	case info.IsDir():
 		return FileInfo{Name: path.Base(c), IsDir: true, Mode: info.Mode().Perm()}, nil
 	}
-	return FileInfo{Name: path.Base(c), Size: info.Size(), Mode: info.Mode().Perm()}, nil
+	return FileInfo{Name: path.Base(c), Size: info.Size(), Mode: info.Mode().Perm(), ModTime: info.ModTime()}, nil
 }
 
 func (f realFS) Rename(from, to string) error {
@@ -634,6 +661,84 @@ func (p realProc) Exec(c Cmd) error {
 	return nil
 }
 
+// Start は 子を 新しい session で起こし 待たずに pid を返す。子の終わりは goroutine で待って片付ける。
+func (p realProc) Start(c Cmd, out FS, outPath string) (int, error) {
+	file, ok := p.programs[c.Name]
+	if !ok {
+		return 0, fmt.Errorf("%w: %s", ErrUndeclaredProgram, c.Name)
+	}
+	if err := checkStart(c); err != nil {
+		return 0, err
+	}
+	if file == "" {
+		found, err := exec.LookPath(c.Name)
+		if err != nil {
+			return 0, fmt.Errorf("outside: program %s が見つからない: %w", c.Name, err)
+		}
+		file = found
+	}
+	attr, err := newSessionAttr()
+	if err != nil {
+		return 0, err
+	}
+	f, err := openAppendFile(out, outPath)
+	if err != nil {
+		return 0, err
+	}
+	defer f.Close()
+	cmd := exec.Command(file, c.Args...)
+	cmd.Dir = c.Dir
+	cmd.Env = append(withoutNames(os.Environ(), c.Unset), c.Env...)
+	cmd.Stdout, cmd.Stderr = f, f
+	cmd.SysProcAttr = attr
+	if err := cmd.Start(); err != nil {
+		return 0, fmt.Errorf("outside: program %s を起こせない: %w", c.Name, err)
+	}
+	go func() { _ = cmd.Wait() }()
+	return cmd.Process.Pid, nil
+}
+
+// checkStart は Start が使わない field (Name・Args・Env・Unset・Dir の外) を渡していれば 誤りを返す。
+func checkStart(c Cmd) error {
+	var set []string
+	if c.Stdin != nil {
+		set = append(set, "Stdin")
+	}
+	if c.StdoutLimit != 0 {
+		set = append(set, "StdoutLimit")
+	}
+	if c.KillGroup || c.KillGrace != 0 {
+		set = append(set, "KillGroup・KillGrace")
+	}
+	if c.Stdout != nil || c.Stderr != nil {
+		set = append(set, "Stdout・Stderr")
+	}
+	if len(set) > 0 {
+		return fmt.Errorf("outside: Start は Name・Args・Env・Unset・Dir だけを使う (渡した %s は 切り離した子に効かない)", strings.Join(set, "・"))
+	}
+	return nil
+}
+
+type realSession struct{}
+
+// NewSession は この process を 端末から切り離す口を返す。
+func NewSession() Session { return realSession{} }
+
+// Detach は 向け直す file を先に開き 開けた時だけ SIGHUP・SIGPIPE を無視して fd を向け直す。
+func (realSession) Detach(out FS, outPath string) error {
+	f, err := openAppendFile(out, outPath)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	null, err := os.Open(os.DevNull)
+	if err != nil {
+		return fmt.Errorf("outside: %s を開けない: %w", os.DevNull, err)
+	}
+	defer null.Close()
+	return detachProcess(null, f)
+}
+
 // checkExec は Exec が使わない field (Name・Args・Env・Unset の外) を渡していれば 誤りを返す (黙って捨てない)。
 func checkExec(c Cmd) error {
 	var set []string
@@ -872,6 +977,7 @@ func RunTool(declPath string, fn func(Set) error) error {
 		IdGen:      NewIdGen(),
 		Random:     NewRandom(),
 		StopSignal: NewStopSignal(),
+		Session:    NewSession(),
 		Worktree:   worktree,
 		Workdir: func(r string) (Workdir, error) {
 			if !filepath.IsAbs(r) {

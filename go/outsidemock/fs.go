@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/aimglow/outside/go"
 	"github.com/aimglow/outside/go/internal/rule"
@@ -40,6 +41,45 @@ type fsState struct {
 	links map[string]string
 	// perms は file と dir の権限 (symlink は持たない)。
 	perms map[string]fs.FileMode
+	// mtimes は file の最終更新時刻 (dir と symlink は持たない)。clock が在れば 書いた時に その今、無ければ 零の時刻。
+	mtimes map[string]time.Time
+	clock  outside.Clock
+}
+
+// WithClock は 書いた file の ModTime を clock の今にする (無ければ 零の時刻)。同じ木の View も 同じ clock を使う。f を返す。
+func (f *FS) WithClock(c outside.Clock) *FS {
+	f.st.mu.Lock()
+	defer f.st.mu.Unlock()
+	f.st.clock = c
+	return f
+}
+
+// SetModTime は file p の ModTime を t にする (test が 古い file を宣言する。symlink は辿る)。file でなければ 誤り。
+func (f *FS) SetModTime(p string, t time.Time) error {
+	c, err := rule.CleanRel(p)
+	if err != nil {
+		return err
+	}
+	f.st.mu.Lock()
+	defer f.st.mu.Unlock()
+	r, err := f.resolve(c, true)
+	if err != nil {
+		return err
+	}
+	if _, ok := f.st.files[r]; !ok {
+		return pathErr("chtimes", c, errors.New("file でない"))
+	}
+	f.st.mtimes[r] = t
+	return nil
+}
+
+// touch は file r の ModTime を 今にする (clock が無ければ 零の時刻)。
+func (f *FS) touch(r string) {
+	if f.st.clock == nil {
+		f.st.mtimes[r] = time.Time{}
+		return
+	}
+	f.st.mtimes[r] = f.st.clock.Now()
 }
 
 // NewFS は tree から FS を作る。作る file は 0644・dir は 0755 (tree で宣言した物も同じ)。
@@ -77,10 +117,11 @@ func (f *FS) DefaultView() *FS { return &FS{st: f.st, filePerm: 0o644, dirPerm: 
 
 func newFS(tree Tree, filePerm, dirPerm fs.FileMode) (*FS, error) {
 	st := &fsState{
-		files: map[string][]byte{},
-		dirs:  map[string]bool{".": true},
-		links: map[string]string{},
-		perms: map[string]fs.FileMode{".": dirPerm},
+		files:  map[string][]byte{},
+		dirs:   map[string]bool{".": true},
+		links:  map[string]string{},
+		perms:  map[string]fs.FileMode{".": dirPerm},
+		mtimes: map[string]time.Time{},
 	}
 	f := &FS{st: st, filePerm: filePerm, dirPerm: dirPerm}
 	keys := make([]string, 0, len(tree))
@@ -136,6 +177,7 @@ func (f *FS) put(p string, data []byte) error {
 	}
 	f.st.files[p] = append([]byte(nil), data...)
 	f.st.perms[p] = f.filePerm
+	f.touch(p)
 	return nil
 }
 
@@ -218,6 +260,7 @@ func (f *FS) write(op, c string, data []byte, appendMode bool) error {
 	if !existed {
 		f.st.perms[r] = f.filePerm
 	}
+	f.touch(r)
 	return nil
 }
 
@@ -305,7 +348,7 @@ func (f *FS) Stat(p string) (outside.FileInfo, error) {
 		return outside.FileInfo{}, err
 	}
 	if data, ok := f.st.files[r]; ok {
-		return outside.FileInfo{Name: path.Base(c), Size: int64(len(data)), Mode: f.st.perms[r]}, nil
+		return outside.FileInfo{Name: path.Base(c), Size: int64(len(data)), Mode: f.st.perms[r], ModTime: f.st.mtimes[r]}, nil
 	}
 	if f.st.dirs[r] {
 		return outside.FileInfo{Name: path.Base(c), IsDir: true, Mode: f.st.perms[r]}, nil
@@ -437,7 +480,7 @@ func (f *FS) Lstat(p string) (outside.FileInfo, error) {
 		return outside.FileInfo{Name: path.Base(c), IsSymlink: true}, nil
 	}
 	if data, ok := f.st.files[r]; ok {
-		return outside.FileInfo{Name: path.Base(c), Size: int64(len(data)), Mode: f.st.perms[r]}, nil
+		return outside.FileInfo{Name: path.Base(c), Size: int64(len(data)), Mode: f.st.perms[r], ModTime: f.st.mtimes[r]}, nil
 	}
 	if f.st.dirs[r] {
 		return outside.FileInfo{Name: path.Base(c), IsDir: true, Mode: f.st.perms[r]}, nil
@@ -504,6 +547,8 @@ func (f *FS) Rename(from, to string) error {
 		f.st.files[rt] = data
 		f.st.perms[rt] = f.st.perms[rf]
 		delete(f.st.perms, rf)
+		f.st.mtimes[rt] = f.st.mtimes[rf]
+		delete(f.st.mtimes, rf)
 		return nil
 	case isLink:
 		delete(f.st.links, rf)
@@ -536,6 +581,16 @@ func (f *FS) Rename(from, to string) error {
 			dirs[moved(name)] = true
 			delete(f.st.dirs, name)
 		}
+	}
+	mtimes := map[string]time.Time{}
+	for name, m := range f.st.mtimes {
+		if rule.Within(name, rf) {
+			mtimes[moved(name)] = m
+			delete(f.st.mtimes, name)
+		}
+	}
+	for name, m := range mtimes {
+		f.st.mtimes[name] = m
 	}
 	perms := map[string]fs.FileMode{}
 	for name, m := range f.st.perms {

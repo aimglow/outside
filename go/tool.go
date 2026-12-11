@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path"
 	"regexp"
 	"sort"
@@ -85,6 +86,7 @@ type Base struct {
 	IdGen      IdGen
 	Random     Random
 	StopSignal StopSignal
+	Session    Session
 	// Worktree は requires_git_worktree の時に git の木の根を返す。nil か 誤りなら git の木が足りないと名乗る。
 	Worktree func() (root string, err error)
 	// Workdir は 置き場を受けて 作業場の口を返す。置き場が無ければ 誤り。
@@ -173,6 +175,7 @@ func RunToolWith(decl Decl, base Base, fn func(Set) error) (err error) {
 		IdGen:      base.IdGen,
 		Random:     base.Random,
 		StopSignal: base.StopSignal,
+		Session:    base.Session,
 	}
 	defer func() {
 		if e := wd.Cleanup(); e != nil && err == nil {
@@ -320,6 +323,15 @@ func (f limitFS) Open(p string) (io.ReadCloser, error) {
 	return f.inner.Open(c)
 }
 
+// openAppend は fs_roots の中の path だけを 内の real の FS で開く (Proc.Start・Session.Detach が使う)。
+func (f limitFS) openAppend(p string) (*os.File, error) {
+	c, err := f.check(p)
+	if err != nil {
+		return nil, err
+	}
+	return openAppendFile(f.inner, c)
+}
+
 func (f limitFS) AppendFile(p string, data []byte) error {
 	c, err := f.check(p)
 	if err != nil {
@@ -400,6 +412,13 @@ func (p limitProc) Exec(cmd Cmd) error {
 		return fmt.Errorf("%w: %s", ErrUndeclaredProgram, cmd.Name)
 	}
 	return p.inner.Exec(cmd)
+}
+
+func (p limitProc) Start(cmd Cmd, out FS, path string) (int, error) {
+	if !p.names[cmd.Name] {
+		return 0, fmt.Errorf("%w: %s", ErrUndeclaredProgram, cmd.Name)
+	}
+	return p.inner.Start(cmd, out, path)
 }
 
 func (p limitProc) LookPath(name string) (string, error) {

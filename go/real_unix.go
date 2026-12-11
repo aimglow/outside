@@ -4,13 +4,35 @@ package outside
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"syscall"
 	"time"
 )
 
 // この file も 本物の実装 (real)。process group を持つ OS (unix) で Cmd.KillGroup を扱う。
+
+// newSessionAttr は 子を 新しい session の頭で起こす属性。
+func newSessionAttr() (*syscall.SysProcAttr, error) {
+	return &syscall.SysProcAttr{Setsid: true}, nil
+}
+
+// detachProcess は SIGHUP・SIGPIPE を無視し 標準入力を null に、標準出力と標準誤りを out に向け直す。
+func detachProcess(null, out *os.File) error {
+	signal.Ignore(syscall.SIGHUP, syscall.SIGPIPE)
+	for _, d := range []struct {
+		from *os.File
+		to   int
+		name string
+	}{{null, 0, "標準入力"}, {out, 1, "標準出力"}, {out, 2, "標準誤り"}} {
+		if err := dupFd(int(d.from.Fd()), d.to); err != nil {
+			return fmt.Errorf("outside: %s を向け直せない: %w", d.name, err)
+		}
+	}
+	return nil
+}
 
 // execProcess は この process を file で置き換える (成功すれば 戻らない)。
 func execProcess(file string, argv, env []string) error {

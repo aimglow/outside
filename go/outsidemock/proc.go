@@ -21,6 +21,53 @@ type Proc struct {
 	paths    map[string]string
 	cmds     []outside.Cmd
 	execs    []outside.Cmd
+	starts   []StartCall
+}
+
+// StartCall は Start に渡された Cmd と 出力の path と 返した pid。
+type StartCall struct {
+	Cmd  outside.Cmd
+	Path string
+	Pid  int
+}
+
+// startPidBase は mock の Start が返す pid の初め (呼んだ順に 1 ずつ増える)。
+const startPidBase = 1001
+
+// Starts は Start に渡された物を 渡された順に返す。
+func (p *Proc) Starts() []StartCall {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]StartCall(nil), p.starts...)
+}
+
+// Start は 記録して out の path の file を 無ければ作り 決めた pid (1001 から 呼んだ順に 1 ずつ) を返す (子を起こさない)。
+// 宣言に無い名前は ErrUndeclaredProgram、Name・Args・Env・Unset・Dir の外の field と 根の外の path は 誤り (real と同じ。記録しない)。
+func (p *Proc) Start(cmd outside.Cmd, out outside.FS, path string) (int, error) {
+	p.record("Start", append([]string{cmd.Name}, cmd.Args...)...)
+	p.mu.Lock()
+	_, ok := p.programs[cmd.Name]
+	p.mu.Unlock()
+	if !ok {
+		return 0, fmt.Errorf("%w: %s", outside.ErrUndeclaredProgram, cmd.Name)
+	}
+	if cmd.Stdin != nil || cmd.StdoutLimit != 0 || cmd.KillGroup || cmd.KillGrace != 0 || cmd.Stdout != nil || cmd.Stderr != nil {
+		return 0, errors.New("outsidemock: Start は Name・Args・Env・Unset・Dir だけを使う")
+	}
+	if out == nil {
+		return 0, errors.New("outsidemock: Start の out が nil")
+	}
+	if err := out.AppendFile(path, nil); err != nil {
+		return 0, err
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	call := StartCall{Cmd: cmd, Path: path, Pid: startPidBase + len(p.starts)}
+	call.Cmd.Args = append([]string(nil), cmd.Args...)
+	call.Cmd.Env = append([]string(nil), cmd.Env...)
+	call.Cmd.Unset = append([]string(nil), cmd.Unset...)
+	p.starts = append(p.starts, call)
+	return call.Pid, nil
 }
 
 // Execs は Exec に渡された Cmd を 渡された順に返す (置き換えの中身を test が検める)。
