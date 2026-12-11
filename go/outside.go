@@ -140,7 +140,7 @@ type SysInfo interface {
 	Pid() int
 	// Ppid は 親の process の番号を返す。
 	Ppid() int
-	// IsTTY は 標準入力が 端末 (文字 device) かを返す。
+	// IsTTY は 標準入力が 端末か (端末の属性を読める = isatty) を返す。/dev/null と pipe は false。
 	IsTTY() bool
 }
 
@@ -219,6 +219,10 @@ type Proc interface {
 	// 宣言に在っても 実行 file が見つからなければ errors.Is(err, exec.ErrNotFound) の誤り。
 	// この process 自身の実行 file を起こす時は SysInfo.Executable() の path を NewProc の宣言に渡す。
 	LookPath(name string) (string, error)
+	// Exec は この process を 宣言した program で置き換える (exec(2))。argv = [実行 file の path, Args...]。
+	// 環境変数は Run の子と同じ (親の環境変数から Unset を外し Env を足した物)。使う field は Name・Args・Env・Unset だけで
+	// 他の field を渡すのは 誤り。成功すれば 戻らない。戻るのは 置き換えられない時だけ (誤りを返す)。unix でない OS では 誤り。
+	Exec(cmd Cmd) error
 }
 
 // Workdir は 宣言した置き場の下に 作業場を作り 終わりに消す。

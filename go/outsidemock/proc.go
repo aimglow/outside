@@ -20,6 +20,37 @@ type Proc struct {
 	programs map[string]Func
 	paths    map[string]string
 	cmds     []outside.Cmd
+	execs    []outside.Cmd
+}
+
+// Execs は Exec に渡された Cmd を 渡された順に返す (置き換えの中身を test が検める)。
+func (p *Proc) Execs() []outside.Cmd {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := make([]outside.Cmd, len(p.execs))
+	for i, c := range p.execs {
+		c.Args = append([]string(nil), c.Args...)
+		c.Env = append([]string(nil), c.Env...)
+		c.Unset = append([]string(nil), c.Unset...)
+		out[i] = c
+	}
+	return out
+}
+
+// Exec は 記録して 置き換えた事として nil を返す (real は 置き換えに成功すれば 戻らない)。記録の Args は 名前に続けて 引数。
+// 宣言に無い名前は ErrUndeclaredProgram、Name・Args・Env・Unset の外の field は 誤り (real と同じ。記録しない)。
+func (p *Proc) Exec(cmd outside.Cmd) error {
+	p.record("Exec", append([]string{cmd.Name}, cmd.Args...)...)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if _, ok := p.programs[cmd.Name]; !ok {
+		return fmt.Errorf("%w: %s", outside.ErrUndeclaredProgram, cmd.Name)
+	}
+	if cmd.Dir != "" || cmd.Stdin != nil || cmd.StdoutLimit != 0 || cmd.KillGroup || cmd.KillGrace != 0 || cmd.Stdout != nil || cmd.Stderr != nil {
+		return errors.New("outsidemock: Exec は Name・Args・Env・Unset だけを使う")
+	}
+	p.execs = append(p.execs, cmd)
+	return nil
 }
 
 // Cmds は 起こされた Cmd を 起こされた順に返す (Stdin・Env・Unset・Dir・KillGroup・KillGrace・Stdout・Stderr まで test から読める)。

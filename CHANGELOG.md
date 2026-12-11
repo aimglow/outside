@@ -362,3 +362,13 @@ exit = 0 違反なし / 1 違反あり / 3 読めない (判定不能)。
   - 確かめ (TC-OUT-FS-EXEC): real と mock で 同じ Mode。real で書いた #!/bin/sh の script を Proc で起こせる。
 - lint-platform: real_use が 本物の口と読む go の名前に NewExecFS を足した (go/real.go と照らす test が揃いを確かめる)。
 - 利用する側がやる事: go/v0.21.0 と lint-platform/v0.7.0 を写す。outside.FS を返す口を自前で並べている所は 足すだけ。置き場の外の test が outside.NewExecFS を呼べば 本物の口として名指される (mock は outsidemock.NewExecFS)。
+
+## go/v0.22.0 (2026-12-11)
+
+- go: Proc に `Exec(cmd Cmd) error` を足した。この process を 宣言した program で置き換える (exec(2)。process の番号は変わらない)。argv = [実行 file の path, Args...]。ccark #9970 の頼み。
+  - 環境変数は Run の子と同じ = 親の環境変数から Cmd.Unset を外し Cmd.Env を足した物 (親の環境を継がせる時に 環境の全体の一覧を読まない)。
+  - 使う field は Name・Args・Env・Unset だけ。Dir・Stdin・StdoutLimit・KillGroup・KillGrace・Stdout・Stderr を渡すと 置き換えずに 誤り。成功すれば 戻らない。宣言に無い名前は ErrUndeclaredProgram。unix でない OS では 誤り。RunTool の Proc も 宣言の外を止める。
+  - mock = `outsidemock.Proc.Exec` は 記録して (`Execs()` で読める) 置き換えた事として nil を返す。誤りの組は real と同じ。
+- go: SysInfo.IsTTY の real を 端末の ioctl (isatty) で決める形にした。/dev/null と pipe は false、pty は true。端末の ioctl を持たない OS (darwin・BSD・linux の外) は 文字 device かで答える。
+- 頼みのうち Env.Environ (環境の全体の一覧) は 足さない (設計の Env の rule = 宣言した名前だけを読ませる絞りを迂回させない)。親の環境を継がせる置き換えは 上の Exec の Env・Unset で書ける。
+- 利用する側がやる事: outside.Proc を自前で実装している型は Exec を足す。syscall.Exec を直に呼んでいる所は Set.Proc.Exec へ。IsTTY が /dev/null で true を返す事に頼っていた所は 無いかを確かめる。

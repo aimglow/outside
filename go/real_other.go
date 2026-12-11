@@ -17,3 +17,8 @@ func newKillGroup(*exec.Cmd, time.Duration, *procStop) (*killGroup, error) {
 }
 
 func (*killGroup) finish() {}
+
+// execProcess は unix でない OS では 誤り (process を置き換える exec(2) を持たない)。
+func execProcess(string, []string, []string) error {
+	return errors.New("Exec は unix でない OS では使えない")
+}

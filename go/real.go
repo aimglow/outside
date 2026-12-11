@@ -500,10 +500,7 @@ func (realSysInfo) Pid() int { return os.Getpid() }
 
 func (realSysInfo) Ppid() int { return os.Getppid() }
 
-func (realSysInfo) IsTTY() bool {
-	info, err := os.Stdin.Stat()
-	return err == nil && info.Mode()&os.ModeCharDevice != 0
-}
+func (realSysInfo) IsTTY() bool { return stdinIsTerminal() }
 
 type realRandom struct{}
 
@@ -612,6 +609,53 @@ func (p realProc) LookPath(name string) (string, error) {
 		return "", fmt.Errorf("outside: program %s (%s) が見つからない: %w: %v", name, file, exec.ErrNotFound, err)
 	}
 	return file, nil
+}
+
+// Exec は この process を 宣言した program で置き換える。成功すれば 戻らない。
+func (p realProc) Exec(c Cmd) error {
+	file, ok := p.programs[c.Name]
+	if !ok {
+		return fmt.Errorf("%w: %s", ErrUndeclaredProgram, c.Name)
+	}
+	if err := checkExec(c); err != nil {
+		return err
+	}
+	if file == "" {
+		found, err := exec.LookPath(c.Name)
+		if err != nil {
+			return fmt.Errorf("outside: program %s が見つからない: %w", c.Name, err)
+		}
+		file = found
+	}
+	env := append(withoutNames(os.Environ(), c.Unset), c.Env...)
+	if err := execProcess(file, append([]string{file}, c.Args...), env); err != nil {
+		return fmt.Errorf("outside: program %s で置き換えられない: %w", c.Name, err)
+	}
+	return nil
+}
+
+// checkExec は Exec が使わない field (Name・Args・Env・Unset の外) を渡していれば 誤りを返す (黙って捨てない)。
+func checkExec(c Cmd) error {
+	var set []string
+	if c.Dir != "" {
+		set = append(set, "Dir")
+	}
+	if c.Stdin != nil {
+		set = append(set, "Stdin")
+	}
+	if c.StdoutLimit != 0 {
+		set = append(set, "StdoutLimit")
+	}
+	if c.KillGroup || c.KillGrace != 0 {
+		set = append(set, "KillGroup・KillGrace")
+	}
+	if c.Stdout != nil || c.Stderr != nil {
+		set = append(set, "Stdout・Stderr")
+	}
+	if len(set) > 0 {
+		return fmt.Errorf("outside: Exec は Name・Args・Env・Unset だけを使う (渡した %s は 置き換えた process に効かない)", strings.Join(set, "・"))
+	}
+	return nil
 }
 
 // Run は 子 process を起こす。子は 親の環境変数に cmd.Env を足した物を受ける。

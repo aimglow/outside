@@ -12,6 +12,11 @@ import (
 
 // この file も 本物の実装 (real)。process group を持つ OS (unix) で Cmd.KillGroup を扱う。
 
+// execProcess は この process を file で置き換える (成功すれば 戻らない)。
+func execProcess(file string, argv, env []string) error {
+	return syscall.Exec(file, argv, env)
+}
+
 // killGroup は 新しい process group で起こした子と その孫を ctx の終わりで止める。
 type killGroup struct {
 	cmd   *exec.Cmd

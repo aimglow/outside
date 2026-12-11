@@ -395,6 +395,13 @@ func (p limitProc) Run(ctx context.Context, cmd Cmd) (Result, error) {
 	return p.inner.Run(ctx, cmd)
 }
 
+func (p limitProc) Exec(cmd Cmd) error {
+	if !p.names[cmd.Name] {
+		return fmt.Errorf("%w: %s", ErrUndeclaredProgram, cmd.Name)
+	}
+	return p.inner.Exec(cmd)
+}
+
 func (p limitProc) LookPath(name string) (string, error) {
 	if !p.names[name] {
 		return "", fmt.Errorf("%w: %s", ErrUndeclaredProgram, name)

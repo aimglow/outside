@@ -237,6 +237,13 @@ func TestRunTool_TC_OUT_RUNTOOL_OK(t *testing.T) {
 				if p, err := s.Proc.LookPath("other"); !errors.Is(err, outside.ErrUndeclaredProgram) {
 					t.Errorf("宣言に無い program の path が引けた: %q, %v", p, err)
 				}
+				// Exec も 宣言した program だけ (base の mock は 置き換えた事として nil)。
+				if err := s.Proc.Exec(outside.Cmd{Name: "toolx"}); err != nil {
+					t.Errorf("Exec(toolx) = %v", err)
+				}
+				if err := s.Proc.Exec(outside.Cmd{Name: "other"}); !errors.Is(err, outside.ErrUndeclaredProgram) {
+					t.Errorf("宣言に無い program で置き換えようとした: %v", err)
+				}
 				// SysInfo・IdGen は base の物がそのまま渡る。Workdir。
 				if h, err := s.SysInfo.Hostname(); err != nil || h != "host-a" {
 					t.Errorf("Hostname = %q, %v", h, err)

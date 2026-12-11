@@ -87,6 +87,25 @@ cases:
     input: 宣言の programs・引く名前 (real は test が作った実行 file を path で宣言)
     expect: 宣言に在る名前は path。無い名前は ErrUndeclaredProgram。mock は 渡した path。
 
+  - id: TC-OUT-PROC-EXEC
+    requirement: REQ-OUT-CONTRACT
+    behavior: >
+      Exec は この process を 宣言した program で置き換える (process の番号が変わらない)。環境変数は 親から Cmd.Unset を外し Cmd.Env を足した物。
+      宣言に無い名前は ErrUndeclaredProgram。Name・Args・Env・Unset の外の field は 誤り (置き換えない)。RunTool の Proc も 宣言の外を止める。
+    input: >
+      real = この test の実行 file を子として起こし 子が 自分の pid を標準誤りに書いてから Exec で helper (pid を書く・環境変数を書く) に置き換わる。
+      子には 親の環境で A=1・B=2 を渡し Exec に Env C=3・Unset B を渡す。
+      誤り = 宣言に無い名前 / Dir・Stdin・StdoutLimit・KillGroup・Stdout を渡す (real は この process で撃つ = 置き換わらずに戻る)。mock = 同じ Cmd
+    expect: >
+      子の置き換わる前の pid と 置き換わった後の pid が同じ。置き換わった後の環境は A=1・C=3 が在り B が無い。
+      誤りの組は real と mock で 同じ誤り (宣言に無い名前は ErrUndeclaredProgram)。mock の Execs に 記録した Cmd。宣言の名前の mock の Exec は nil。
+
+  - id: TC-OUT-SYSINFO-ISTTY
+    requirement: REQ-OUT-CONTRACT
+    behavior: real の IsTTY は 標準入力が /dev/null・pipe なら false、疑似端末 (script(1) が開く pty) なら true。
+    input: この test の実行 file を子として 標準入力 = /dev/null・pipe で起こす / script(1) の下で起こす (darwin = script -q /dev/null <cmd>、linux = script -qc <cmd> /dev/null)
+    expect: /dev/null と pipe は false。pty は true。
+
   - id: TC-OUT-PROC-STREAM
     requirement: REQ-OUT-CONTRACT
     behavior: >

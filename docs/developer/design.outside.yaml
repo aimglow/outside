@@ -164,8 +164,8 @@ ports:
         symlink を辿る操作 (ReadFile・Stat・Open 等) は 根の中に解ける target だけを辿る (real は os.Root、mock は 同じ規則で memory の木を辿る)。
       mock: memory の上の木。作った file と dir の権限を FS の作り方 (既定 か private) に従って記録し Stat・Lstat の Mode で返す。
     - name: Proc
-      does: 宣言した名前の program を起こし 結果を返す。
-      methods: [Run, LookPath]
+      does: 宣言した名前の program を起こし 結果を返す。この process を 宣言した program で置き換える。
+      methods: [Run, LookPath, Exec]
       rule: >
         Cmd.KillGroup が true なら 子を 新しい process group で起こし ctx が終わった時 group 全体 (孫まで) へ SIGTERM、Cmd.KillGrace (0 なら 5s) の後に まだ居れば SIGKILL を送る。
         false なら 今までどおり 子だけを止める。ctx の終わりで止めた時は Result.Killed = true で 誤りは ctx の誤りを包む (子が自分で終えた時は Killed = false)。
@@ -179,7 +179,13 @@ ports:
         (出力を読みながら待つ時は Run を goroutine で呼び writer の先 (io.Pipe 等) を読む。writer が止まると 子も書けずに止まる)。writer の誤りは Run の誤りになる。
         同じ writer を Stdout・Stderr に渡せば その Write を 同時に 2 つ呼ばない。Cmd.Stdout と StdoutLimit (0 より大) を 一緒に渡すのは 誤り (子を起こさない)。
         この process 自身の実行 file を起こす時は SysInfo.Executable() の path を NewProc の宣言 (名前 → path) に渡す (宣言の名前で起こす = 他の program と同じ)。
-      mock: 起こされた Cmd (引数・Stdin・Env・Unset・Dir・KillGroup・KillGrace・Stdout・Stderr) を記録し (親の環境変数は読まない) 決めた結果を返す。
+        Exec(cmd) は この process を 宣言した program で置き換える (exec(2)。process の番号は変わらない)。argv = [実行 file の path, Args...]。
+        環境変数は Run の子と同じ = 親の環境変数から Cmd.Unset を外し Cmd.Env を足した物 (環境の全体の一覧を呼び手に読ませずに 親の環境を継がせる)。
+        使う field は Name・Args・Env・Unset だけ。Dir・Stdin・StdoutLimit・KillGroup・KillGrace・Stdout・Stderr を渡すのは 誤り (置き換えない。黙って捨てない)。
+        置き換えに成功すれば 戻らない。戻るのは 置き換えられない時だけで 誤りを返す (宣言に無い名前は ErrUndeclaredProgram)。unix でない OS では 誤り。
+        RunTool の渡す Proc は 宣言 (programs) に無い名前の Exec を ErrUndeclaredProgram で止める。
+      mock: Exec は Cmd を記録し (Execs で読める) 置き換えた事として nil を返す (real は戻らない)。宣言に無い名前・使わない field の誤りは real と同じ。
+        起こされた Cmd (引数・Stdin・Env・Unset・Dir・KillGroup・KillGrace・Stdout・Stderr) を記録し (親の環境変数は読まない) 決めた結果を返す。
         Cmd.Stdout・Cmd.Stderr が在れば 決めた結果の Stdout・Stderr を その writer へ書き Result では 空にする (real と同じ形)。ctx を受ける関数を宣言でき ctx が終わった時は Killed = true と ctx の誤りを返す (実の process・実時間を使わない)。LookPath は 渡した path を返す (渡していない名前は 見つからない誤り)。
     - name: Workdir
       does: 宣言した置き場の下に 作業場を作り 終わりに消す。作った作業場を根にした FS を返す。
@@ -191,6 +197,8 @@ ports:
       methods: [Hostname, HomeDir, ConfigDir, CacheDir, Getwd, Executable, Pid, Ppid, IsTTY]
       rule: >
         Hostname・HomeDir・ConfigDir (user の設定の置き場)・CacheDir (user の cache の置き場)・Getwd (process の今の作業 dir)・Executable (この process の実行 file の path) は 引けなければ 誤りを返す (空の文字で黙らない)。
+        IsTTY は 標準入力が 端末か (端末の属性を ioctl で読める = isatty)。/dev/null などの 端末でない文字 device は false。
+        端末の ioctl を持たない OS (darwin・BSD・linux の外) では 文字 device かで答える。
         Ppid は 親の process の番号。lint-go が SysInfo を通せと言って落とす呼び出し (os.Hostname・Getpid・Getppid・Getwd・UserHomeDir・UserConfigDir・UserCacheDir) は 全て この口に受け先を持つ。
       mock: 渡した値を返す。渡していない値は 誤り (Hostname・HomeDir・ConfigDir・CacheDir・Getwd・Executable) か 0・false。
     - name: IdGen
