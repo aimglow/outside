@@ -539,13 +539,48 @@ func (realRandom) Read(p []byte) (int, error) { return rand.Read(p) }
 
 type realStopSignal struct{}
 
-// NewStopSignal は process へ届く SIGTERM と SIGINT を受ける口を返す。
+// NewStopSignal は process へ届く SIGTERM と SIGINT (WatchWithHangup では SIGHUP も) を受ける口を返す。
 func NewStopSignal() StopSignal { return realStopSignal{} }
 
 func (realStopSignal) Watch(parent context.Context) (context.Context, func()) {
+	return watchSignals(parent, rule.StopSignals)
+}
+
+// hangupHold は 並べた WatchWithHangup の数と 最初の分の前に SIGHUP を無視していたかを持つ (signal の扱いは process に 1 つ)。
+var hangupHold struct {
+	mu      sync.Mutex
+	n       int
+	ignored bool
+}
+
+// WatchWithHangup は SIGHUP も受け、最後の stop で SIGHUP を 呼ぶ前の扱い (無視していれば 無視) へ戻す。
+func (realStopSignal) WatchWithHangup(parent context.Context) (context.Context, func()) {
+	hangupHold.mu.Lock()
+	if hangupHold.n == 0 {
+		hangupHold.ignored = signal.Ignored(rule.Hangup)
+	}
+	hangupHold.n++
+	ctx, stop := watchSignals(parent, rule.HangupSignals)
+	hangupHold.mu.Unlock()
+	var once sync.Once
+	return ctx, func() {
+		once.Do(func() {
+			hangupHold.mu.Lock()
+			defer hangupHold.mu.Unlock()
+			stop()
+			hangupHold.n--
+			if hangupHold.n == 0 && hangupHold.ignored {
+				signal.Ignore(rule.Hangup)
+			}
+		})
+	}
+}
+
+// watchSignals は sigs を受けた時・parent が終わった時・stop を呼んだ時に終わる ctx を返す。
+func watchSignals(parent context.Context, sigs []os.Signal) (context.Context, func()) {
 	ctx, cancel := context.WithCancelCause(parent)
 	ch := make(chan os.Signal, 1)
-	signal.Notify(ch, rule.StopSignals...)
+	signal.Notify(ch, sigs...)
 	go func() {
 		select {
 		case sig := <-ch:
@@ -713,6 +748,9 @@ func checkStart(c Cmd) error {
 	if c.Stdout != nil || c.Stderr != nil {
 		set = append(set, "Stdout・Stderr")
 	}
+	if c.OnStart != nil || c.BeforeKill != nil {
+		set = append(set, "OnStart・BeforeKill")
+	}
 	if len(set) > 0 {
 		return fmt.Errorf("outside: Start は Name・Args・Env・Unset・Dir だけを使う (渡した %s は 切り離した子に効かない)", strings.Join(set, "・"))
 	}
@@ -757,6 +795,9 @@ func checkExec(c Cmd) error {
 	if c.Stdout != nil || c.Stderr != nil {
 		set = append(set, "Stdout・Stderr")
 	}
+	if c.OnStart != nil || c.BeforeKill != nil {
+		set = append(set, "OnStart・BeforeKill")
+	}
 	if len(set) > 0 {
 		return fmt.Errorf("outside: Exec は Name・Args・Env・Unset だけを使う (渡した %s は 置き換えた process に効かない)", strings.Join(set, "・"))
 	}
@@ -797,19 +838,21 @@ func (p realProc) Run(ctx context.Context, c Cmd) (Result, error) {
 	}
 	// stop は ctx の終わりで 止めに入ったかを持つ (exec の Cancel は 別の goroutine から呼ばれる)。
 	stop := &procStop{}
+	hooks := newRunHooks(c)
 	var group *killGroup
 	if c.KillGroup {
 		grace := c.KillGrace
 		if grace <= 0 {
 			grace = defaultKillGrace
 		}
-		g, err := newKillGroup(cmd, grace, stop)
+		g, err := newKillGroup(cmd, grace, stop, hooks.beforeKill)
 		if err != nil {
 			return Result{}, fmt.Errorf("outside: program %s: %w", c.Name, err)
 		}
 		group = g
 	} else {
 		cmd.Cancel = func() error {
+			hooks.beforeKill(cmd.Process.Pid)
 			err := cmd.Process.Kill()
 			if err == nil {
 				stop.mark()
@@ -817,7 +860,11 @@ func (p realProc) Run(ctx context.Context, c Cmd) (Result, error) {
 			return err
 		}
 	}
-	err := cmd.Run()
+	err := cmd.Start()
+	if err == nil {
+		hooks.start(cmd.Process.Pid)
+		err = cmd.Wait()
+	}
 	if group != nil {
 		group.finish()
 	}
@@ -850,6 +897,32 @@ func checkOutput(c Cmd) error {
 		return errors.New("outside: Stdout の writer と StdoutLimit は 一緒に渡せない")
 	}
 	return nil
+}
+
+// runHooks は Cmd.OnStart と Cmd.BeforeKill を 子の pid で呼ぶ。BeforeKill は OnStart が戻るまで待つ
+// (exec の Cancel は Start の直後から 別の goroutine で呼ばれ得る)。
+type runHooks struct {
+	c       Cmd
+	started chan struct{}
+}
+
+func newRunHooks(c Cmd) *runHooks { return &runHooks{c: c, started: make(chan struct{})} }
+
+// start は 子を起こせた直後に呼ぶ。
+func (h *runHooks) start(pid int) {
+	if h.c.OnStart != nil {
+		h.c.OnStart(pid)
+	}
+	close(h.started)
+}
+
+// beforeKill は 止める signal を送る前に呼ぶ。
+func (h *runHooks) beforeKill(pid int) {
+	if h.c.BeforeKill == nil {
+		return
+	}
+	<-h.started
+	h.c.BeforeKill(pid)
 }
 
 // procStop は ctx の終わりで 止めに入った (signal を送った) かを持つ。

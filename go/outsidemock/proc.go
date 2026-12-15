@@ -22,6 +22,7 @@ type Proc struct {
 	cmds     []outside.Cmd
 	execs    []outside.Cmd
 	starts   []StartCall
+	runPids  int
 }
 
 // StartCall は Start に渡された Cmd と 出力の path と 返した pid。
@@ -33,6 +34,9 @@ type StartCall struct {
 
 // startPidBase は mock の Start が返す pid の初め (呼んだ順に 1 ずつ増える)。
 const startPidBase = 1001
+
+// runPidBase は mock の Run の子の pid の初め (起こした順に 1 ずつ増える。Start とは別の列)。
+const runPidBase = 2001
 
 // Starts は Start に渡された物を 渡された順に返す。
 func (p *Proc) Starts() []StartCall {
@@ -51,7 +55,7 @@ func (p *Proc) Start(cmd outside.Cmd, out outside.FS, path string) (int, error) 
 	if !ok {
 		return 0, fmt.Errorf("%w: %s", outside.ErrUndeclaredProgram, cmd.Name)
 	}
-	if cmd.Stdin != nil || cmd.StdoutLimit != 0 || cmd.KillGroup || cmd.KillGrace != 0 || cmd.Stdout != nil || cmd.Stderr != nil {
+	if cmd.Stdin != nil || cmd.StdoutLimit != 0 || cmd.KillGroup || cmd.KillGrace != 0 || cmd.Stdout != nil || cmd.Stderr != nil || cmd.OnStart != nil || cmd.BeforeKill != nil {
 		return 0, errors.New("outsidemock: Start は Name・Args・Env・Unset・Dir だけを使う")
 	}
 	if out == nil {
@@ -93,7 +97,7 @@ func (p *Proc) Exec(cmd outside.Cmd) error {
 	if _, ok := p.programs[cmd.Name]; !ok {
 		return fmt.Errorf("%w: %s", outside.ErrUndeclaredProgram, cmd.Name)
 	}
-	if cmd.Dir != "" || cmd.Stdin != nil || cmd.StdoutLimit != 0 || cmd.KillGroup || cmd.KillGrace != 0 || cmd.Stdout != nil || cmd.Stderr != nil {
+	if cmd.Dir != "" || cmd.Stdin != nil || cmd.StdoutLimit != 0 || cmd.KillGroup || cmd.KillGrace != 0 || cmd.Stdout != nil || cmd.Stderr != nil || cmd.OnStart != nil || cmd.BeforeKill != nil {
 		return errors.New("outsidemock: Exec は Name・Args・Env・Unset だけを使う")
 	}
 	p.execs = append(p.execs, cmd)
@@ -174,6 +178,9 @@ func Fixed(r outside.Result) func(outside.Cmd) outside.Result {
 
 // Run は 記録して 決めた結果を返す。記録の Args は 名前に続けて 引数。
 // ctx が 関数の前か後に終わっていれば Result.Killed = true と ctx の誤りを返す。
+// 子の pid は 2001 から 起こした順。OnStart は 関数の前に その pid で呼ぶ。BeforeKill が在れば 関数の見る ctx は
+// Run の ctx が終わった時に BeforeKill を呼び終えてから 同じ Cause で終わる (real の 止める前に呼ぶ順)。
+// 関数が ctx を見ずに戻っても Run の ctx が終わっていれば BeforeKill を呼んでから Killed = true を返す。
 func (p *Proc) Run(ctx context.Context, cmd outside.Cmd) (outside.Result, error) {
 	p.record("Run", append([]string{cmd.Name}, cmd.Args...)...)
 	p.mu.Lock()
@@ -192,20 +199,102 @@ func (p *Proc) Run(ctx context.Context, cmd outside.Cmd) (outside.Result, error)
 	if err := ctx.Err(); err != nil {
 		return outside.Result{Killed: true}, err
 	}
-	if fn == nil {
-		return outside.Result{}, nil
+	p.mu.Lock()
+	pid := runPidBase + p.runPids
+	p.runPids++
+	p.mu.Unlock()
+	if cmd.OnStart != nil {
+		cmd.OnStart(pid)
 	}
-	res, err := fn(ctx, cmd)
+	child := newMockChild(ctx, cmd.BeforeKill, pid)
+	var res outside.Result
+	var err error
+	if fn != nil {
+		res, err = fn(child.ctx, cmd)
+	}
+	ctxErr := child.finish()
 	res = limitStdout(res, cmd.StdoutLimit)
 	res, werr := streamOutput(res, cmd)
 	if werr != nil && err == nil {
 		err = werr
 	}
-	if ctxErr := ctx.Err(); ctxErr != nil {
+	if ctxErr != nil {
 		res.Killed = true
 		return res, ctxErr
 	}
 	return res, err
+}
+
+// mockChild は 走行中の子を表す。Run の ctx が終わると BeforeKill を 1 度呼び その後に 子の見る ctx を同じ Cause で終える。
+type mockChild struct {
+	ctx    context.Context // 子の関数が見る ctx
+	parent context.Context
+	cancel context.CancelCauseFunc
+	before func(pid int)
+	pid    int
+	mu     sync.Mutex
+	state  childState
+	quit   chan struct{}
+	done   chan struct{}
+}
+
+type childState int
+
+const (
+	childRunning childState = iota
+	childKilling
+	childWaited
+)
+
+func newMockChild(parent context.Context, before func(pid int), pid int) *mockChild {
+	if before == nil {
+		return &mockChild{ctx: parent, parent: parent}
+	}
+	ctx, cancel := context.WithCancelCause(context.WithoutCancel(parent))
+	c := &mockChild{ctx: ctx, parent: parent, cancel: cancel, before: before, pid: pid, quit: make(chan struct{}), done: make(chan struct{})}
+	go func() {
+		defer close(c.done)
+		select {
+		case <-parent.Done():
+			c.kill()
+		case <-c.quit:
+		}
+	}()
+	return c
+}
+
+// kill は 走行中なら BeforeKill を呼んでから 子の ctx を Run の ctx の Cause で終える。
+func (c *mockChild) kill() {
+	c.mu.Lock()
+	if c.state != childRunning {
+		c.mu.Unlock()
+		return
+	}
+	c.state = childKilling
+	c.mu.Unlock()
+	c.before(c.pid)
+	c.cancel(context.Cause(c.parent))
+}
+
+// finish は 子の関数が戻った時に呼ぶ。Run の ctx の誤りを返す (終わっていなければ nil)。
+// 誤りを返す時は BeforeKill を呼び終えている。返った後に BeforeKill は呼ばれない。
+func (c *mockChild) finish() error {
+	if c.before == nil {
+		return c.parent.Err()
+	}
+	c.mu.Lock()
+	ctxErr := c.parent.Err()
+	if ctxErr == nil && c.state == childRunning {
+		c.state = childWaited
+	}
+	c.mu.Unlock()
+	if ctxErr != nil {
+		c.kill()
+	}
+	close(c.quit)
+	<-c.done
+	c.cancel(context.Canceled)
+	return ctxErr
 }
 
 // streamOutput は real と同じく Cmd.Stdout・Cmd.Stderr の writer へ 決めた出力を書き Result では 空にする。

@@ -14,7 +14,7 @@ import (
 
 type killGroup struct{}
 
-func newKillGroup(*exec.Cmd, time.Duration, *procStop) (*killGroup, error) {
+func newKillGroup(*exec.Cmd, time.Duration, *procStop, func(int)) (*killGroup, error) {
 	return nil, errors.New("KillGroup は process group を持たない OS では使えない")
 }
 

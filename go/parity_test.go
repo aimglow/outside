@@ -20,7 +20,7 @@ var designPorts = map[string][]string{
 	"SysInfo":    {"Hostname", "HomeDir", "ConfigDir", "CacheDir", "Getwd", "Executable", "Pid", "Ppid", "IsTTY"},
 	"IdGen":      {"NewID"},
 	"Random":     {"Read"},
-	"StopSignal": {"Watch"},
+	"StopSignal": {"Watch", "WatchWithHangup"},
 	"Session":    {"Detach"},
 }
 

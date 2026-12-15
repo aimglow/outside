@@ -52,12 +52,14 @@ const groupGoneWait = time.Second
 // newKillGroup は cmd を 新しい process group で起こす形にする。
 // ctx が終わると Cancel が group 全体へ SIGTERM を送り、WaitDelay (= grace) が 子と pipe を待つ上限になる。
 // grace を過ぎて group に まだ居る物は finish が SIGKILL で止める。
-func newKillGroup(cmd *exec.Cmd, grace time.Duration, stop *procStop) (*killGroup, error) {
+// before は SIGTERM を送る前に 子の pid (= group の番号) で呼ぶ。
+func newKillGroup(cmd *exec.Cmd, grace time.Duration, stop *procStop, before func(pid int)) (*killGroup, error) {
 	if cmd.SysProcAttr == nil {
 		cmd.SysProcAttr = &syscall.SysProcAttr{}
 	}
 	cmd.SysProcAttr.Setpgid = true
 	cmd.Cancel = func() error {
+		before(cmd.Process.Pid)
 		err := syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
 		if errors.Is(err, syscall.ESRCH) {
 			return os.ErrProcessDone

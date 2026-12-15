@@ -70,9 +70,44 @@ func stopSignalContract(t *testing.T, ss outside.StopSignal, send func(os.Signal
 	stopB()
 }
 
+// hangupContract は WatchWithHangup の契約: SIGHUP と SIGTERM で終わり Cause が受けた signal の名を名乗る。並べた Watch は SIGHUP で終わらない。
+func hangupContract(t *testing.T, ss outside.StopSignal, send func(os.Signal)) {
+	t.Helper()
+	plain, stopPlain := ss.Watch(context.Background())
+	defer stopPlain()
+	for _, c := range []struct {
+		sig  os.Signal
+		name string
+	}{{syscall.SIGHUP, "hangup"}, {syscall.SIGTERM, "terminated"}} {
+		ctx, stop := ss.WatchWithHangup(context.Background())
+		send(c.sig)
+		waitDone(t, ctx, c.name)
+		if cause := context.Cause(ctx); !errors.Is(cause, outside.ErrStopRequested) || !strings.Contains(cause.Error(), c.name) {
+			t.Errorf("%s を受けた WatchWithHangup の Cause = %v (want ErrStopRequested と %s)", c.name, cause, c.name)
+		}
+		stop()
+		stop()
+		if c.sig == syscall.SIGHUP && plain.Err() != nil {
+			t.Errorf("並べた Watch の ctx が SIGHUP で終わった")
+		}
+	}
+}
+
 func TestStopSignal_TC_OUT_STOPSIGNAL_mock(t *testing.T) {
 	ss := outsidemock.NewStopSignal()
 	stopSignalContract(t, ss, ss.Send)
+
+	hs := outsidemock.NewStopSignal()
+	hangupContract(t, hs, hs.Send)
+	wantHangup := []outsidemock.Call{
+		{Method: "Watch"},
+		{Method: "WatchWithHangup"}, {Method: "Send", Args: []string{"hangup"}}, {Method: "Stop"},
+		{Method: "WatchWithHangup"}, {Method: "Send", Args: []string{"terminated"}}, {Method: "Stop"},
+		{Method: "Stop"},
+	}
+	if got := hs.Calls(); !reflect.DeepEqual(got, wantHangup) {
+		t.Errorf("WatchWithHangup の Calls = %v\nwant %v", got, wantHangup)
+	}
 
 	ss = outsidemock.NewStopSignal()
 	ctx, stop := ss.Watch(context.Background())

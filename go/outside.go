@@ -171,13 +171,16 @@ type Random interface {
 	Read(p []byte) (n int, err error)
 }
 
-// StopSignal は process へ届く 止める頼みの signal (SIGTERM と SIGINT) を受ける。
+// StopSignal は process へ届く 止める頼みの signal (SIGTERM と SIGINT、望めば SIGHUP も) を受ける。
 // 受けている間は Go の既定の終わり方 (即時の終了) をせず、呼び手が 受付を止め 受付中の仕事を猶予の内に終えてから止まれる。
 type StopSignal interface {
 	// Watch は 止める頼みを受けた時・parent が終わった時・stop を呼んだ時に終わる ctx を返す (標準の signal.NotifyContext と同じ)。
 	// signal で終わった ctx の context.Cause は ErrStopRequested に当たる。stop で終わった ctx の Cause は context.Canceled。
 	// stop は 受けるのをやめ (以後は 既定の終わり方に戻る) ctx を終える。2 度呼んでも 誤りでない。呼び手は stop を必ず呼ぶ。
 	Watch(parent context.Context) (ctx context.Context, stop func())
+	// WatchWithHangup は Watch と同じ形で SIGHUP (端末・ssh の切断) も受ける。受けている間は SIGHUP を無視していても (nohup・Session.Detach) 受ける。
+	// stop の後 SIGHUP の扱いは 呼ぶ前に戻る (無視していれば 無視に戻る。並べた分は 最後の stop で戻す)。unix でない OS では SIGHUP が届かない。
+	WatchWithHangup(parent context.Context) (ctx context.Context, stop func())
 }
 
 // Cmd は 起こす program と その引数。
@@ -210,6 +213,13 @@ type Cmd struct {
 	// Stderr が nil でなければ 子の標準誤りは 出た順に ここへ流れ Result.Stderr は 空。
 	// Stdout と同じ writer を渡せば その Write を 同時に 2 つ呼ばない。
 	Stderr io.Writer
+	// OnStart が在れば Run は 子を起こせた直後に 子の pid で 1 度呼び 戻ってから 子の終わりを待つ。起こせなかった時は 呼ばない。
+	// 走行中の子の木を pid から測る時に使う。子の出力は OnStart の間も 読み続ける。Exec・Start では 誤り。
+	OnStart func(pid int)
+	// BeforeKill が在れば ctx が終わって 走行中の子を止める時 止める signal を送る前に 子の pid で 1 度呼ぶ (KillGroup なら pid = group の番号)。
+	// Run が 子の終わりを待ち終えた後は 呼ばない。Result.Killed = true なら 呼ばれ終えている。Run とは別の goroutine で呼ばれ 戻るまで 子は止まらない
+	// (中の仕事は 呼び手が自分の期限で区切る)。KillGrace は 戻ってから数える。Exec・Start では 誤り。
+	BeforeKill func(pid int)
 }
 
 // defaultKillGrace は Cmd.KillGrace が 0 以下の時の猶予。

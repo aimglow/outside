@@ -392,3 +392,16 @@ exit = 0 違反なし / 1 違反あり / 3 読めない (判定不能)。
   - Lstat が見た symlink は symlink 自身の識別。unix でない OS は 零 = `FileID.Known()` が false = 同じかを決められない (判定不能として扱う)。
   - mock は file・dir・symlink を作った時に 新しい識別を配り (別の木とも重ならない)、Rename と書き直しで保つ。`(*FS).SetID(path, id)` で hard link を宣言する (中身は共有しない)。
 - 利用する側がやる事: FileInfo を == で比べている所は ID と ModTime を外す (時刻と識別は 書くたび・木ごとに変わる)。
+
+## go/v0.25.0 (2026-12-16)
+
+- go: Cmd に `OnStart func(pid int)` と `BeforeKill func(pid int)` を足した (Run だけが使う)。ccark #10349 の頼み。
+  - OnStart = 子を起こせた直後に 子の pid で 1 度呼ぶ (走行中の子の木を pid から測る)。起こせなかった時は 呼ばない。子の出力は その間も読み続ける。
+  - BeforeKill = ctx が終わって 走行中の子を止める時 止める signal を送る前に 子の pid で 1 度呼ぶ (止める前に 子の木の様子を採り 止めた理由を記録する)。KillGroup の有無に依らない (KillGroup なら pid = group の番号)。Run が子を待ち終えた後は 呼ばない。Killed = true なら 呼ばれ終えている。
+  - BeforeKill は OnStart が戻るまで待ち、別の goroutine で呼ばれ、戻るまで 子は止まらない (中の仕事は 呼び手が自分の期限で区切る)。KillGrace は 戻ってから数える。Exec・Start に渡すのは 誤り。
+  - mock の Run の子の pid は 2001 から 起こした順 (Start の 1001 からの列とは別)。BeforeKill が在れば 関数の見る ctx は BeforeKill が戻ってから Run の ctx と同じ Cause で終わる。
+- go: StopSignal に `WatchWithHangup(parent)` を足した。Watch と同じ形で SIGHUP (端末・ssh の切断) も受け、Cause の文は hangup を名乗る。ccark #10349 の頼み。
+  - 受けている間は SIGHUP を無視していても (nohup・Session.Detach) 受ける。stop の後 SIGHUP の扱いは 呼ぶ前に戻す (無視していれば 無視に戻る。並べた分は 最後の stop で戻す)。
+  - 受ける組を 呼び手が選ぶ形 (signal の一覧を渡す) は 足さない: 止める頼みでない signal を受ける口になるため。組は SIGINT・SIGTERM と SIGHUP までに決める。
+  - mock の SIGHUP の Send は WatchWithHangup の ctx だけを終える。Calls に WatchWithHangup。
+- 利用する側がやる事: outside.StopSignal を自前で満たす型が在れば WatchWithHangup を足す。

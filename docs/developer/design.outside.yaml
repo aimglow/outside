@@ -184,20 +184,29 @@ ports:
         (出力を読みながら待つ時は Run を goroutine で呼び writer の先 (io.Pipe 等) を読む。writer が止まると 子も書けずに止まる)。writer の誤りは Run の誤りになる。
         同じ writer を Stdout・Stderr に渡せば その Write を 同時に 2 つ呼ばない。Cmd.Stdout と StdoutLimit (0 より大) を 一緒に渡すのは 誤り (子を起こさない)。
         この process 自身の実行 file を起こす時は SysInfo.Executable() の path を NewProc の宣言 (名前 → path) に渡す (宣言の名前で起こす = 他の program と同じ)。
+        Cmd.OnStart (func(pid int)) が在れば Run は 子を起こせた直後に 子の pid で 1 度呼び、戻ってから 子の終わりを待つ (走行中の子の木を pid から測る時に使う)。
+        起こせなかった時 (宣言の外・ctx が先に終わっていた・program が無い) は 呼ばない。子の出力は OnStart の間も 読み続ける。
+        Cmd.BeforeKill (func(pid int)) が在れば ctx が終わって 走行中の子を止める時 止める signal を送る前に 子の pid で 1 度呼ぶ (止める前に 子の木の様子を採り 止めた理由を記録する時に使う)。
+        KillGroup の有無に依らない (KillGroup なら pid = 子の process group の番号)。Run が 子の終わりを待ち終えた後は 呼ばない (止める時に 終わりかけの子へ呼ぶ事はある)。
+        Result.Killed = true (子を起こした後) なら BeforeKill は 呼ばれ終えている。OnStart は BeforeKill より先に戻っている。
+        BeforeKill は Run を呼んだ goroutine とは別の goroutine で呼ばれ、戻るまで 子は止められない (呼び手が その中の仕事を自分の期限で区切る)。KillGrace の猶予は BeforeKill が戻ってから数える。
         Exec(cmd) は この process を 宣言した program で置き換える (exec(2)。process の番号は変わらない)。argv = [実行 file の path, Args...]。
         環境変数は Run の子と同じ = 親の環境変数から Cmd.Unset を外し Cmd.Env を足した物 (環境の全体の一覧を呼び手に読ませずに 親の環境を継がせる)。
-        使う field は Name・Args・Env・Unset だけ。Dir・Stdin・StdoutLimit・KillGroup・KillGrace・Stdout・Stderr を渡すのは 誤り (置き換えない。黙って捨てない)。
+        使う field は Name・Args・Env・Unset だけ。Dir・Stdin・StdoutLimit・KillGroup・KillGrace・Stdout・Stderr・OnStart・BeforeKill を渡すのは 誤り (置き換えない。黙って捨てない)。
         置き換えに成功すれば 戻らない。戻るのは 置き換えられない時だけで 誤りを返す (宣言に無い名前は ErrUndeclaredProgram)。unix でない OS では 誤り。
         RunTool の渡す Proc は 宣言 (programs) に無い名前の Exec を ErrUndeclaredProgram で止める。
         Start(cmd, out, path) は 子を 新しい session (setsid) で起こし 終わりを待たずに 子の pid を返す (親が止まっても 子は残る)。
         子の標準入力は 無し (/dev/null)、標準出力と標準誤りは out (FS) の path の file の末尾へ足す (無ければ out の権限で作る。親の dir は 無ければ作る)。
         out は real の FS (NewFS 等・RunTool の FS・Workdir の FS) に限る (子へ渡す OS の file が要る)。path は out の根の中 (根の外は 誤り)。
-        環境変数は Run の子と同じ組み方。使う field は Name・Args・Env・Unset・Dir。Stdin・StdoutLimit・KillGroup・KillGrace・Stdout・Stderr を渡すのは 誤り (子を起こさない)。
+        環境変数は Run の子と同じ組み方。使う field は Name・Args・Env・Unset・Dir。Stdin・StdoutLimit・KillGroup・KillGrace・Stdout・Stderr・OnStart・BeforeKill を渡すのは 誤り (子を起こさない。pid は 戻り値で返る)。
         子の終わりは 親の中で待って片付ける (zombie を残さない)。unix でない OS では 誤り。宣言に無い名前は ErrUndeclaredProgram (RunTool の Proc も同じ)。
       mock: Exec は Cmd を記録し (Execs で読める) 置き換えた事として nil を返す (real は戻らない)。宣言に無い名前・使わない field の誤りは real と同じ。
         Start は Cmd と path を記録し (Starts で読める) out の path の file を 無ければ作り (AppendFile で 空を足す) 決めた pid (1001 から 呼んだ順に 1 ずつ) を返す。誤りの組は real と同じ。
         起こされた Cmd (引数・Stdin・Env・Unset・Dir・KillGroup・KillGrace・Stdout・Stderr) を記録し (親の環境変数は読まない) 決めた結果を返す。
         Cmd.Stdout・Cmd.Stderr が在れば 決めた結果の Stdout・Stderr を その writer へ書き Result では 空にする (real と同じ形)。ctx を受ける関数を宣言でき ctx が終わった時は Killed = true と ctx の誤りを返す (実の process・実時間を使わない)。LookPath は 渡した path を返す (渡していない名前は 見つからない誤り)。
+        Run の子の pid は 2001 から 起こした順に 1 ずつ (Start の pid とは別の列)。OnStart は 宣言の関数を呼ぶ前に その pid で呼ぶ。
+        BeforeKill が在れば 宣言の関数へ渡す ctx は Run の ctx の写しで、Run の ctx が終わると BeforeKill を呼び終えてから 同じ Cause で終わる (real の 止める前に呼ぶ順と同じ)。
+        関数が ctx を見ずに戻った時も Run の ctx が終わっていれば BeforeKill を呼んでから Killed = true を返す。
     - name: Workdir
       does: 宣言した置き場の下に 作業場を作り 終わりに消す。作った作業場を根にした FS を返す。
       methods: [New, Path, Cleanup, FS]
@@ -234,8 +243,8 @@ ports:
         Go 1.26 から crypto/ecdh・crypto/rand.Prime 等の鍵の生成は 渡した読み手を無視する ゆえ 鍵を決めたい処理は Random で読んだ byte から作る (例 Curve.NewPrivateKey)。
       mock: 種 (seed) で決まる byte 列を返す (同じ種・同じ呼び順なら同じ byte)。読んだ長さを記録する。WithErr で 誤りを返させられる。
     - name: StopSignal
-      does: process へ届く 止める頼みの signal (SIGTERM と SIGINT) を受け、受けた時に終わる ctx を返す。
-      methods: [Watch]
+      does: process へ届く 止める頼みの signal (SIGTERM と SIGINT、望めば SIGHUP も) を受け、受けた時に終わる ctx を返す。
+      methods: [Watch, WatchWithHangup]
       rule: >
         Watch(parent) は (ctx, stop) を返す。受けている間 (Watch から stop まで) は SIGTERM と SIGINT で process が終わらない (Go の既定の終わり方をしない)。
         呼び手は ctx の終わりを見て 受付を止め 受付中の仕事を猶予の内に終えてから止まる (猶予は 呼び手が Clock で決める)。
@@ -243,9 +252,14 @@ ports:
         signal で終わった ctx の context.Cause は ErrStopRequested に errors.Is で当たり 文に 受けた signal の名 (Signal.String) を含む。stop で終わった ctx の Cause は context.Canceled。parent で終わった ctx の Cause は parent の Cause。
         stop は 受けるのをやめ (以後 その Watch の分は 既定の終わり方に戻る) ctx を終える。2 度呼んでも 誤りでない。呼び手は stop を必ず呼ぶ (defer)。
         Watch を 2 つ並べれば 1 つの signal で 両方の ctx が終わる。signal の組は SIGTERM と SIGINT に決めてあり 呼び手は選ばない。
+        WatchWithHangup(parent) は Watch と同じ形で SIGHUP (端末・ssh の切断) も受ける。Cause の文は 受けた signal の名 (hangup) を含む。
+        受けている間は SIGHUP を無視していても (nohup・Session.Detach) 受ける。stop の後 SIGHUP の扱いは WatchWithHangup の前に戻る
+        (無視していた process は 無視に戻る = Detach した process が stop の後に SIGHUP で終わらない)。並べた WatchWithHangup は 最後の stop で戻す。
+        組を SIGHUP より広げない (止める頼みでない signal は 受けない)。unix でない OS では SIGHUP が届かず Watch と同じに振る舞う。
       mock: >
         NewStopSignal() で作る。Send(sig) は その時に受けている (stop していない) Watch の ctx を 全部 終えてから戻る (同期。実の signal と実の時刻を使わない)。
-        SIGTERM と SIGINT の外の Send は どの ctx も終えない。Cause の形は real と同じ。Watch・Stop・Send (signal の名) を 呼んだ順に記録する (Calls)。
+        SIGTERM と SIGINT の外の Send は どの ctx も終えない。SIGHUP の Send は WatchWithHangup の ctx だけを終える。
+        Cause の形は real と同じ。Watch・WatchWithHangup・Stop・Send (signal の名) を 呼んだ順に記録する (Calls)。
     # 部品 next・angular・flutter が 同じ組を持つ。runtime ごとの違いは real の取り先だけ (runtime の節)。
     - name: Clock
       does: 今の時刻を返す。timer を掛ける。

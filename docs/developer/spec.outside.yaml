@@ -137,6 +137,20 @@ cases:
       Start が 印の前に戻り その時 子が生きている。子の pid = 返った pid、process group = pid (新しい session の頭)、標準入力は すぐ EOF。
       file は 前の 1 行の後に 子の標準出力と標準誤りの行。mock は 1001・1002 を返し Starts に Cmd と path、out に file が出来る。誤りの組は real と mock で同じ。
 
+  - id: TC-OUT-PROC-RUN-HOOKS
+    requirement: REQ-OUT-CONTRACT
+    behavior: >
+      Run は 子を起こした直後に OnStart を 子の pid で 1 度呼ぶ。ctx が終わって 走行中の子を止める時 止める前に BeforeKill を 同じ pid で 1 度呼ぶ (KillGroup の有無に依らない)。
+      自分で終えた子・起こせなかった子には BeforeKill を呼ばない。起こせなかった子には OnStart も呼ばない。Exec・Start に渡すのは 誤り。
+    input: >
+      real = helper (この test の実行 file) が 自分の pid を書いて待つ / 自分で終える。ctx を cancel で切る (KillGroup あり・なし)。
+      BeforeKill の中で 子が まだ生きているかを signal 0 で見る。宣言に無い名前・取り消し済みの ctx。
+      mock = ctx を待つ関数 / ctx を見ずに戻る関数 / 自分で終える関数。
+    expect: >
+      real: OnStart の pid = helper が書いた pid。BeforeKill の pid も同じで その時 子は生きている。Killed = true。自分で終えた子は BeforeKill 0 回。
+      起こせない時は OnStart 0 回。mock: pid は 2001・2002。関数が見る ctx は BeforeKill が戻った後に終わる。ctx を見ずに戻っても Killed なら BeforeKill 1 回。
+      Exec・Start に OnStart か BeforeKill を渡すと real と mock で 誤り。
+
   - id: TC-OUT-SESSION-DETACH
     requirement: REQ-OUT-CONTRACT
     behavior: Detach の後 この process の標準出力・標準誤りは out の file の末尾へ行き 標準入力は EOF、SIGHUP で終わらない。mock は 記録し file を作る。
@@ -216,11 +230,15 @@ cases:
       SIGTERM と SIGINT を 1 つずつ (real = この test の process 自身へ送る。mock = Send) / parent を cancel / Watch を 2 つ。
       real の stop の後の確かめは この test の実行 file を子として起こし 子が Watch・stop の後に 自分へ SIGTERM を送る。
       mock だけ = SIGHUP の Send / stop の後の Send / Calls。
+      WatchWithHangup = SIGHUP (real は この test の process 自身へ送る) と SIGTERM。Watch と並べて SIGHUP。
+      stop の後の SIGHUP の扱い = 前に無視していた時 (signal.Ignore) と していない時 (real は 子 process で確かめる)。
     expect: >
       signal の後 ctx が終わり errors.Is(context.Cause(ctx), ErrStopRequested) で 文に terminated か interrupt を含む (real は 終わるまでを 5 秒で区切る)。
       test の process は 終わらない。stop の後の子は SIGTERM で終わる (signal で終わった exit の状態)。
       mock の Send は 戻った時点で ctx が終わっている。SIGHUP は どの ctx も終えない。stop の後の Send は その ctx の Cause を変えない (context.Canceled のまま)。
       Calls = Watch・Send <名>・Stop を 呼んだ順。
+      WatchWithHangup の ctx は SIGHUP で終わり Cause の文に hangup を含む。並べた Watch の ctx は SIGHUP で終わらない。
+      stop の後 前に無視していた SIGHUP は 無視のまま (signal.Ignored が true)、無視していなかった子は SIGHUP で終わる。mock の Calls に WatchWithHangup。
 
   - id: TC-OUT-NO-SECRET-LOOKALIKE
     requirement: REQ-OUT-NO-SECRET-LOOKALIKE
