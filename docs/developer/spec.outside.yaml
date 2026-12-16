@@ -137,6 +137,18 @@ cases:
       Start が 印の前に戻り その時 子が生きている。子の pid = 返った pid、process group = pid (新しい session の頭)、標準入力は すぐ EOF。
       file は 前の 1 行の後に 子の標準出力と標準誤りの行。mock は 1001・1002 を返し Starts に Cmd と path、out に file が出来る。誤りの組は real と mock で同じ。
 
+  - id: TC-OUT-PROC-USAGE
+    requirement: REQ-OUT-CONTRACT
+    behavior: >
+      Run の Result.Usage は 子の CPU 時間 (user+system) と 最大の常駐 memory (KiB) を Known = true で返す。ctx で止めた子も 待ち終えた後の値。
+      起こせなかった時は Known = false で 0。mock は 宣言の関数が返した Usage の儘。
+    input: >
+      real = helper (この test の実行 file) が 64 MiB を確保して触り CPU を回してから終える / すぐ終える / 眠って ctx (KillGroup) で止められる。
+      宣言に無い名前・取り消し済みの ctx。単位の換算 (darwin の byte → KiB・他の KiB の儘)。mock = Usage を決めて返す関数 / 決めない関数。
+    expect: >
+      real: 64 MiB の子は Known・PeakRSSKB が 64 MiB 以上 1 GiB 未満・CPU が 0 より大。すぐ終える子は Known で PeakRSSKB が 64 MiB の子より小さい。
+      止めた子は Killed と Known。起こせない時は Known = false・CPU 0・PeakRSSKB 0。mock は 決めた値の儘・決めない関数は Known = false。
+
   - id: TC-OUT-PROC-STDIN-READER
     requirement: REQ-OUT-CONTRACT
     behavior: >

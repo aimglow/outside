@@ -419,3 +419,11 @@ exit = 0 違反なし / 1 違反あり / 3 読めない (判定不能)。
   - Run は 子が終わったら reader を待たずに戻る (読みかけの Read が 1 つ残る事はあるが その後は読まない。止まった書き手は 呼び手が pipe を CloseWithError で止める)。
   - Stdin と一緒は 誤り (子を起こさない)。Exec・Start に渡すのは 誤り。mock は Cmd の儘 宣言の関数へ渡る (関数が読む)。
 - 利用する側がやる事: 大きい入力を Stdin へ []byte で載せている所は StdinReader へ替えられる。
+
+## go/v0.28.0 (2026-12-17)
+
+- go: Result に `Usage Usage` (`Usage{CPU time.Duration, PeakRSSKB int64, Known bool}`) を足した。子を待ち終えた時の OS の値 (子と 子が待ち終えた孫の分)。ccark #9978 の頼み。
+  - CPU = user と system の CPU 時間の和。PeakRSSKB = 最大の常駐 memory を KiB に揃えた値 (darwin の ru_maxrss は byte ゆえ割る。linux・BSD は KiB の儘)。
+  - ctx で止めた子 (KillGroup を含む) も 待ち終えた後の値。起こせなかった時と 測る口を持たない OS (darwin・linux・freebsd・netbsd・openbsd・dragonfly の外) は Known = false で 0 (測った 0 ではない)。
+  - mock は 宣言の関数が返した Usage の儘 (決めなければ Known = false)。
+- 利用する側がやる事: exec.Cmd の ProcessState.SysUsage を自前で読んでいる所は Result.Usage へ替える。Result を == や DeepEqual で比べている所は Usage を外す (実の子では 毎回変わる)。

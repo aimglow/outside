@@ -880,7 +880,7 @@ func (p realProc) Run(ctx context.Context, c Cmd) (Result, error) {
 		group.finish()
 	}
 	readErr := feed.finish()
-	res := Result{Stdout: stdout.buf.Bytes(), Stderr: stderr.Bytes(), StdoutTruncated: stdout.truncated}
+	res := Result{Stdout: stdout.buf.Bytes(), Stderr: stderr.Bytes(), StdoutTruncated: stdout.truncated, Usage: processUsage(cmd.ProcessState)}
 	// 起こす前に ctx が終わっていた時 (cmd.Process が無い) も ctx の終わりで止めた事にする。
 	if ctxErr := ctx.Err(); ctxErr != nil && (stop.marked() || cmd.Process == nil) {
 		res.Killed = true

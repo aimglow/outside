@@ -183,6 +183,8 @@ ports:
         Cmd.Stdout・Cmd.Stderr (io.Writer) が在れば 子の その出力は 出た順に その writer へ流れ Result の Stdout・Stderr は 空。Run は 子が終わり 出力を writer へ渡し終えてから戻る
         (出力を読みながら待つ時は Run を goroutine で呼び writer の先 (io.Pipe 等) を読む。writer が止まると 子も書けずに止まる)。writer の誤りは Run の誤りになる。
         同じ writer を Stdout・Stderr に渡せば その Write を 同時に 2 つ呼ばない。Cmd.Stdout と StdoutLimit (0 より大) を 一緒に渡すのは 誤り (子を起こさない)。
+        Result.Usage は 子の資源の使い方 (OS が 子を待ち終えた時に返す値 = 子と 子が待ち終えた孫の分)。CPU = user と system の CPU 時間の和、PeakRSSKB = 最大の常駐 memory (KiB に揃える。darwin は byte で返る OS ゆえ 割って揃える)。
+        Known = 測れた。ctx で止めた子 (KillGroup を含む) も 待ち終えた後の値を返す。起こせなかった時と 測る口を持たない OS (darwin・linux・freebsd・netbsd・openbsd・dragonfly の外) は Known = false で 値は 0 (0 を 測った 0 と読ませない)。
         Cmd.StdinReader (io.Reader) が在れば 子の標準入力へ 読んだ順に流す (全体を memory に置かない。git archive の tar を io.Pipe で tar -x へ流す等)。EOF で 子の標準入力を閉じる。
         Stdin と一緒に渡すのは 誤り (子を起こさない)。reader の誤り (EOF の外) は Run の誤りになる (Result は 子の物)。子が読まなくなった (標準入力を閉じた・終えた) 時の書けない誤りは 誤りにしない。
         Run は 子が終わったら reader を待たずに戻る (読みかけの Read が 1 つ残る事はあるが その後は読まない。止まった書き手は 呼び手が pipe を CloseWithError で止める)。
@@ -207,7 +209,7 @@ ports:
         Start は Cmd と path を記録し (Starts で読める) out の path の file を 無ければ作り (AppendFile で 空を足す) 決めた pid (1001 から 呼んだ順に 1 ずつ) を返す。誤りの組は real と同じ。
         起こされた Cmd (引数・Stdin・Env・Unset・Dir・KillGroup・KillGrace・Stdout・Stderr) を記録し (親の環境変数は読まない) 決めた結果を返す。
         Cmd.Stdout・Cmd.Stderr が在れば 決めた結果の Stdout・Stderr を その writer へ書き Result では 空にする (real と同じ形)。ctx を受ける関数を宣言でき ctx が終わった時は Killed = true と ctx の誤りを返す (実の process・実時間を使わない)。LookPath は 渡した path を返す (渡していない名前は 見つからない誤り)。
-        StdinReader は Cmd の儘 宣言の関数へ渡る (関数が読む)。Stdin と一緒に渡すのは real と同じ誤り。
+        StdinReader は Cmd の儘 宣言の関数へ渡る (関数が読む)。Result.Usage は 宣言の関数が返した値の儘 (宣言しなければ Known = false)。Stdin と一緒に渡すのは real と同じ誤り。
         Run の子の pid は 2001 から 起こした順に 1 ずつ (Start の pid とは別の列)。OnStart は 宣言の関数を呼ぶ前に その pid で呼ぶ。
         BeforeKill が在れば 宣言の関数へ渡す ctx は Run の ctx の写しで、Run の ctx が終わると BeforeKill を呼び終えてから 同じ Cause で終わる (real の 止める前に呼ぶ順と同じ)。
         関数が ctx を見ずに戻った時も Run の ctx が終わっていれば BeforeKill を呼んでから Killed = true を返す。

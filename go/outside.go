@@ -244,6 +244,18 @@ type Result struct {
 	StdoutTruncated bool
 	// Killed は ctx の終わりで止めた時 true (その時 Run の誤りは ctx の誤りを包む)。子が自分で終えた時は false。
 	Killed bool
+	// Usage は 子の資源の使い方 (子と 子が待ち終えた孫の分)。ctx で止めた子も 待ち終えた後の値。
+	Usage Usage
+}
+
+// Usage は 子 process の資源の使い方。Known が false (起こせなかった・測る口を持たない OS) なら 値は 0 で 測った 0 ではない。
+type Usage struct {
+	// CPU は user と system の CPU 時間の和。
+	CPU time.Duration
+	// PeakRSSKB は 最大の常駐 memory (KiB)。OS ごとの単位の違い (darwin は byte) は 揃えてある。
+	PeakRSSKB int64
+	// Known は 測れた時 true。
+	Known bool
 }
 
 // Proc は 宣言した名前の program を起こし 結果を返す。宣言に無い名前は ErrUndeclaredProgram。
