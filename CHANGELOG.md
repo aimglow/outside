@@ -411,3 +411,11 @@ exit = 0 違反なし / 1 違反あり / 3 読めない (判定不能)。
 - go: `StopSignalOf(err error) (os.Signal, bool)` を足した。err (context.Cause(ctx)・それを %w で包んだ誤り) が 止める頼みなら 受けた signal (SIGTERM・SIGINT・SIGHUP) と true、他は (nil, false)。どの signal で止まったかを 文を読まずに 型で引く。ccark #10349 の頼み。
   - Cause の文と errors.Is(cause, ErrStopRequested) は 変わらない。real と mock の Send で終えた ctx で 同じく引ける。
 - 利用する側がやる事: Cause の文から signal の名を切り出している所は StopSignalOf へ替える。
+
+## go/v0.27.0 (2026-12-16)
+
+- go: Cmd に `StdinReader io.Reader` を足した (Run だけが使う)。子の標準入力へ 読んだ順に流し EOF で閉じる = 全体を memory に置かない (git archive の tar を io.Pipe で tar -x へ流す等)。ccark #10349 の頼み。
+  - reader の誤り (EOF の外) は Run の誤りになる (Result は 子の物)。子が読まなくなった時の書けない誤りは 誤りにしない。
+  - Run は 子が終わったら reader を待たずに戻る (読みかけの Read が 1 つ残る事はあるが その後は読まない。止まった書き手は 呼び手が pipe を CloseWithError で止める)。
+  - Stdin と一緒は 誤り (子を起こさない)。Exec・Start に渡すのは 誤り。mock は Cmd の儘 宣言の関数へ渡る (関数が読む)。
+- 利用する側がやる事: 大きい入力を Stdin へ []byte で載せている所は StdinReader へ替えられる。

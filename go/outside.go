@@ -205,6 +205,11 @@ type Cmd struct {
 	// Stdin は 子 process の標準入力に渡す中身。nil なら 何も渡さない。
 	// 秘密 (鍵・password) を disk にも argv にも載せずに渡す時に使う。
 	Stdin []byte
+	// StdinReader が在れば 子の標準入力へ 読んだ順に流し EOF で閉じる (全体を memory に置かない)。Stdin と一緒は 誤り。
+	// reader の誤り (EOF の外) は Run の誤りになる。子が読まなくなった時の書けない誤りは 誤りにしない。
+	// Run は 子が終わったら reader を待たずに戻る (読みかけの Read が 1 つ残る事はある。止まった書き手は 呼び手が pipe を CloseWithError で止める)。
+	// Exec・Start では 誤り。
+	StdinReader io.Reader
 	// KillGroup が true なら 子を 新しい process group で起こし ctx が終わった時 group 全体 (孫まで) へ SIGTERM、
 	// KillGrace の後に まだ居れば SIGKILL を送る。false なら 子だけを止める。
 	// process group を持たない OS (unix でない) では 誤り (黙って子だけを止めない)。

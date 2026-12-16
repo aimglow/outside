@@ -736,8 +736,8 @@ func (p realProc) Start(c Cmd, out FS, outPath string) (int, error) {
 // checkStart は Start が使わない field (Name・Args・Env・Unset・Dir の外) を渡していれば 誤りを返す。
 func checkStart(c Cmd) error {
 	var set []string
-	if c.Stdin != nil {
-		set = append(set, "Stdin")
+	if c.Stdin != nil || c.StdinReader != nil {
+		set = append(set, "Stdin・StdinReader")
 	}
 	if c.StdoutLimit != 0 {
 		set = append(set, "StdoutLimit")
@@ -783,8 +783,8 @@ func checkExec(c Cmd) error {
 	if c.Dir != "" {
 		set = append(set, "Dir")
 	}
-	if c.Stdin != nil {
-		set = append(set, "Stdin")
+	if c.Stdin != nil || c.StdinReader != nil {
+		set = append(set, "Stdin・StdinReader")
 	}
 	if c.StdoutLimit != 0 {
 		set = append(set, "StdoutLimit")
@@ -827,6 +827,15 @@ func (p realProc) Run(ctx context.Context, c Cmd) (Result, error) {
 	if c.Stdin != nil {
 		cmd.Stdin = bytes.NewReader(c.Stdin)
 	}
+	var feed *stdinFeed
+	if c.StdinReader != nil {
+		f, err := newStdinFeed(c.StdinReader)
+		if err != nil {
+			return Result{}, fmt.Errorf("outside: program %s: %w", c.Name, err)
+		}
+		feed = f
+		cmd.Stdin = f.child
+	}
 	var stderr bytes.Buffer
 	stdout := &limitBuffer{limit: c.StdoutLimit}
 	cmd.Stdout, cmd.Stderr = stdout, &stderr
@@ -847,6 +856,7 @@ func (p realProc) Run(ctx context.Context, c Cmd) (Result, error) {
 		}
 		g, err := newKillGroup(cmd, grace, stop, hooks.beforeKill)
 		if err != nil {
+			feed.started(false)
 			return Result{}, fmt.Errorf("outside: program %s: %w", c.Name, err)
 		}
 		group = g
@@ -861,6 +871,7 @@ func (p realProc) Run(ctx context.Context, c Cmd) (Result, error) {
 		}
 	}
 	err := cmd.Start()
+	feed.started(err == nil)
 	if err == nil {
 		hooks.start(cmd.Process.Pid)
 		err = cmd.Wait()
@@ -868,6 +879,7 @@ func (p realProc) Run(ctx context.Context, c Cmd) (Result, error) {
 	if group != nil {
 		group.finish()
 	}
+	readErr := feed.finish()
 	res := Result{Stdout: stdout.buf.Bytes(), Stderr: stderr.Bytes(), StdoutTruncated: stdout.truncated}
 	// 起こす前に ctx が終わっていた時 (cmd.Process が無い) も ctx の終わりで止めた事にする。
 	if ctxErr := ctx.Err(); ctxErr != nil && (stop.marked() || cmd.Process == nil) {
@@ -880,6 +892,12 @@ func (p realProc) Run(ctx context.Context, c Cmd) (Result, error) {
 	var ee *exec.ExitError
 	if errors.As(err, &ee) && ee.ExitCode() >= 0 {
 		res.ExitCode = ee.ExitCode()
+		err = nil
+	}
+	if err == nil && readErr != nil {
+		return res, fmt.Errorf("outside: program %s の StdinReader: %w", c.Name, readErr)
+	}
+	if err == nil {
 		return res, nil
 	}
 	if err != nil {
@@ -896,7 +914,75 @@ func checkOutput(c Cmd) error {
 	if c.Stdout != nil && c.StdoutLimit > 0 {
 		return errors.New("outside: Stdout の writer と StdoutLimit は 一緒に渡せない")
 	}
+	if c.Stdin != nil && c.StdinReader != nil {
+		return errors.New("outside: Stdin と StdinReader は 一緒に渡せない")
+	}
 	return nil
+}
+
+// stdinFeed は Cmd.StdinReader を OS の pipe で 子の標準入力へ流す。
+// 子が終わったら 書き口を閉じ reader を待たずに戻る (exec に reader を渡すと 子が終えても 止まった Read を Wait が待つため)。
+type stdinFeed struct {
+	reader io.Reader
+	child  *os.File // 子へ渡す 読み口
+	w      *os.File // 親が書く 書き口
+	done   chan error
+}
+
+func newStdinFeed(r io.Reader) (*stdinFeed, error) {
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		return nil, fmt.Errorf("StdinReader の pipe を作れない: %w", err)
+	}
+	return &stdinFeed{reader: r, child: pr, w: pw, done: make(chan error, 1)}, nil
+}
+
+// started は 子を起こした後に呼ぶ。親の読み口を閉じ、起こせていれば 流し始める (起こせなければ reader を読まない)。
+func (f *stdinFeed) started(ok bool) {
+	if f == nil {
+		return
+	}
+	f.child.Close()
+	if !ok {
+		f.w.Close()
+		f.done <- nil
+		return
+	}
+	go func() { f.done <- f.copy() }()
+}
+
+// copy は reader を EOF まで 書き口へ写し 閉じる。reader の誤りを返す。書けない (子が読まなくなった・閉じられた) 時は 誤りにせず止める。
+func (f *stdinFeed) copy() error {
+	defer f.w.Close()
+	buf := make([]byte, 32*1024)
+	for {
+		n, rerr := f.reader.Read(buf)
+		if n > 0 {
+			if _, werr := f.w.Write(buf[:n]); werr != nil {
+				return nil
+			}
+		}
+		if rerr == io.EOF {
+			return nil
+		}
+		if rerr != nil {
+			return rerr
+		}
+	}
+}
+
+// finish は 子を待ち終えた後に呼ぶ。書き口を閉じ、流し終えていれば reader の誤りを返す (流している途中なら 待たない)。
+func (f *stdinFeed) finish() error {
+	if f == nil {
+		return nil
+	}
+	f.w.Close()
+	select {
+	case err := <-f.done:
+		return err
+	default:
+		return nil
+	}
 }
 
 // runHooks は Cmd.OnStart と Cmd.BeforeKill を 子の pid で呼ぶ。BeforeKill は OnStart が戻るまで待つ

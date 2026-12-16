@@ -137,6 +137,19 @@ cases:
       Start が 印の前に戻り その時 子が生きている。子の pid = 返った pid、process group = pid (新しい session の頭)、標準入力は すぐ EOF。
       file は 前の 1 行の後に 子の標準出力と標準誤りの行。mock は 1001・1002 を返し Starts に Cmd と path、out に file が出来る。誤りの組は real と mock で同じ。
 
+  - id: TC-OUT-PROC-STDIN-READER
+    requirement: REQ-OUT-CONTRACT
+    behavior: >
+      StdinReader の中身は 読んだ順に 子の標準入力へ流れ EOF で閉じる。reader の誤りは Run の誤り。子が読まずに終えても Run は reader を待たずに戻る。
+      Stdin と一緒は 誤り (子を起こさない)。Exec・Start に渡すのは 誤り。mock は 関数が StdinReader から読める。
+    input: >
+      real = helper (この test の実行 file) が 標準入力の byte 数と sha256 を書く / 読まずに終える。8 MiB を 決まった byte 列で作る reader。
+      途中で 誤りを返す reader。書き手が閉じない io.Pipe の reader (子は読まずに終える)。Stdin と StdinReader の両方 (起こされた印を見る)。
+      mock = StdinReader を読む関数。
+    expect: >
+      real: 子が数えた byte 数と sha256 = 渡した物。誤りの reader は errors.Is で その誤り・ExitCode は 子の物。閉じない pipe でも 子が終えた後 Run が 期限の内に戻る。
+      両方渡すと 誤りで 印が無い。Exec・Start は 誤り。mock: 関数が読んだ中身 = 渡した物、両方渡すと 誤り。
+
   - id: TC-OUT-PROC-RUN-HOOKS
     requirement: REQ-OUT-CONTRACT
     behavior: >

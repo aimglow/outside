@@ -55,7 +55,7 @@ func (p *Proc) Start(cmd outside.Cmd, out outside.FS, path string) (int, error) 
 	if !ok {
 		return 0, fmt.Errorf("%w: %s", outside.ErrUndeclaredProgram, cmd.Name)
 	}
-	if cmd.Stdin != nil || cmd.StdoutLimit != 0 || cmd.KillGroup || cmd.KillGrace != 0 || cmd.Stdout != nil || cmd.Stderr != nil || cmd.OnStart != nil || cmd.BeforeKill != nil {
+	if cmd.Stdin != nil || cmd.StdinReader != nil || cmd.StdoutLimit != 0 || cmd.KillGroup || cmd.KillGrace != 0 || cmd.Stdout != nil || cmd.Stderr != nil || cmd.OnStart != nil || cmd.BeforeKill != nil {
 		return 0, errors.New("outsidemock: Start は Name・Args・Env・Unset・Dir だけを使う")
 	}
 	if out == nil {
@@ -97,7 +97,7 @@ func (p *Proc) Exec(cmd outside.Cmd) error {
 	if _, ok := p.programs[cmd.Name]; !ok {
 		return fmt.Errorf("%w: %s", outside.ErrUndeclaredProgram, cmd.Name)
 	}
-	if cmd.Dir != "" || cmd.Stdin != nil || cmd.StdoutLimit != 0 || cmd.KillGroup || cmd.KillGrace != 0 || cmd.Stdout != nil || cmd.Stderr != nil || cmd.OnStart != nil || cmd.BeforeKill != nil {
+	if cmd.Dir != "" || cmd.Stdin != nil || cmd.StdinReader != nil || cmd.StdoutLimit != 0 || cmd.KillGroup || cmd.KillGrace != 0 || cmd.Stdout != nil || cmd.Stderr != nil || cmd.OnStart != nil || cmd.BeforeKill != nil {
 		return errors.New("outsidemock: Exec は Name・Args・Env・Unset だけを使う")
 	}
 	p.execs = append(p.execs, cmd)
@@ -195,6 +195,9 @@ func (p *Proc) Run(ctx context.Context, cmd outside.Cmd) (outside.Result, error)
 	}
 	if cmd.Stdout != nil && cmd.StdoutLimit > 0 {
 		return outside.Result{}, errors.New("outsidemock: Stdout の writer と StdoutLimit は 一緒に渡せない")
+	}
+	if cmd.Stdin != nil && cmd.StdinReader != nil {
+		return outside.Result{}, errors.New("outsidemock: Stdin と StdinReader は 一緒に渡せない")
 	}
 	if err := ctx.Err(); err != nil {
 		return outside.Result{Killed: true}, err
