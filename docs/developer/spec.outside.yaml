@@ -239,6 +239,7 @@ cases:
       Calls = Watch・Send <名>・Stop を 呼んだ順。
       WatchWithHangup の ctx は SIGHUP で終わり Cause の文に hangup を含む。並べた Watch の ctx は SIGHUP で終わらない。
       stop の後 前に無視していた SIGHUP は 無視のまま (signal.Ignored が true)、無視していなかった子は SIGHUP で終わる。mock の Calls に WatchWithHangup。
+      StopSignalOf(context.Cause(ctx)) は 受けた signal (SIGTERM・SIGINT・SIGHUP) と true。%w で包んでも 同じ。stop・parent で終わった ctx の Cause と nil は (nil, false)。
 
   - id: TC-OUT-NO-SECRET-LOOKALIKE
     requirement: REQ-OUT-NO-SECRET-LOOKALIKE

@@ -3,6 +3,7 @@ package outside_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"reflect"
 	"strings"
@@ -40,6 +41,7 @@ func stopSignalContract(t *testing.T, ss outside.StopSignal, send func(os.Signal
 		if cause := context.Cause(ctx); !errors.Is(cause, outside.ErrStopRequested) || !strings.Contains(cause.Error(), c.name) {
 			t.Errorf("%s を受けた ctx の Cause = %v (want ErrStopRequested と %s)", c.name, cause, c.name)
 		}
+		checkStopSignalOf(t, context.Cause(ctx), c.sig)
 		stop()
 	}
 
@@ -50,6 +52,9 @@ func stopSignalContract(t *testing.T, ss outside.StopSignal, send func(os.Signal
 	if cause := context.Cause(ctx); !errors.Is(cause, context.Canceled) || errors.Is(cause, outside.ErrStopRequested) {
 		t.Errorf("stop で終わった ctx の Cause = %v (want context.Canceled)", cause)
 	}
+	if sig, ok := outside.StopSignalOf(context.Cause(ctx)); ok || sig != nil {
+		t.Errorf("stop で終わった ctx の StopSignalOf = %v, %v (want nil, false)", sig, ok)
+	}
 
 	boom := errors.New("parent の終わり")
 	parent, cancel := context.WithCancelCause(context.Background())
@@ -58,6 +63,9 @@ func stopSignalContract(t *testing.T, ss outside.StopSignal, send func(os.Signal
 	waitDone(t, ctx, "parent")
 	if cause := context.Cause(ctx); !errors.Is(cause, boom) {
 		t.Errorf("parent で終わった ctx の Cause = %v (want parent の Cause)", cause)
+	}
+	if _, ok := outside.StopSignalOf(context.Cause(ctx)); ok {
+		t.Error("parent で終わった ctx の StopSignalOf が true")
 	}
 	stop()
 
@@ -85,10 +93,29 @@ func hangupContract(t *testing.T, ss outside.StopSignal, send func(os.Signal)) {
 		if cause := context.Cause(ctx); !errors.Is(cause, outside.ErrStopRequested) || !strings.Contains(cause.Error(), c.name) {
 			t.Errorf("%s を受けた WatchWithHangup の Cause = %v (want ErrStopRequested と %s)", c.name, cause, c.name)
 		}
+		checkStopSignalOf(t, context.Cause(ctx), c.sig)
 		stop()
 		stop()
 		if c.sig == syscall.SIGHUP && plain.Err() != nil {
 			t.Errorf("並べた Watch の ctx が SIGHUP で終わった")
+		}
+	}
+}
+
+// checkStopSignalOf は Cause と それを %w で包んだ誤りから 受けた signal が 型で引ける事を確かめる。
+func checkStopSignalOf(t *testing.T, cause error, want os.Signal) {
+	t.Helper()
+	for _, err := range []error{cause, fmt.Errorf("段の終わり: %w", cause)} {
+		if sig, ok := outside.StopSignalOf(err); !ok || sig != want {
+			t.Errorf("StopSignalOf(%v) = %v, %v (want %v, true)", err, sig, ok, want)
+		}
+	}
+}
+
+func TestStopSignalOf_nil(t *testing.T) {
+	for _, err := range []error{nil, errors.New("outside: 止める頼みの signal を受けた (hangup)"), outside.ErrStopRequested} {
+		if sig, ok := outside.StopSignalOf(err); ok || sig != nil {
+			t.Errorf("StopSignalOf(%v) = %v, %v (want nil, false)", err, sig, ok)
 		}
 	}
 }

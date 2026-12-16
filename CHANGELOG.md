@@ -405,3 +405,9 @@ exit = 0 違反なし / 1 違反あり / 3 読めない (判定不能)。
   - 受ける組を 呼び手が選ぶ形 (signal の一覧を渡す) は 足さない: 止める頼みでない signal を受ける口になるため。組は SIGINT・SIGTERM と SIGHUP までに決める。
   - mock の SIGHUP の Send は WatchWithHangup の ctx だけを終える。Calls に WatchWithHangup。
 - 利用する側がやる事: outside.StopSignal を自前で満たす型が在れば WatchWithHangup を足す。
+
+## go/v0.26.0 (2026-12-16)
+
+- go: `StopSignalOf(err error) (os.Signal, bool)` を足した。err (context.Cause(ctx)・それを %w で包んだ誤り) が 止める頼みなら 受けた signal (SIGTERM・SIGINT・SIGHUP) と true、他は (nil, false)。どの signal で止まったかを 文を読まずに 型で引く。ccark #10349 の頼み。
+  - Cause の文と errors.Is(cause, ErrStopRequested) は 変わらない。real と mock の Send で終えた ctx で 同じく引ける。
+- 利用する側がやる事: Cause の文から signal の名を切り出している所は StopSignalOf へ替える。

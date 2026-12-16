@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"os"
 	"time"
 
 	"github.com/aimglow/outside/go/internal/rule"
@@ -170,6 +171,10 @@ type Random interface {
 	// Read は p を埋めて 埋めた数を返す。
 	Read(p []byte) (n int, err error)
 }
+
+// StopSignalOf は err (context.Cause(ctx)・それを %w で包んだ誤り) が 止める頼みなら 受けた signal と true を返す。
+// 止める頼みでない誤り・nil は (nil, false)。どの signal で止まったかを 文を読まずに引く時に使う。
+func StopSignalOf(err error) (os.Signal, bool) { return rule.SignalOf(err) }
 
 // StopSignal は process へ届く 止める頼みの signal (SIGTERM と SIGINT、望めば SIGHUP も) を受ける。
 // 受けている間は Go の既定の終わり方 (即時の終了) をせず、呼び手が 受付を止め 受付中の仕事を猶予の内に終えてから止まれる。

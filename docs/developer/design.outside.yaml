@@ -253,6 +253,8 @@ ports:
         stop は 受けるのをやめ (以後 その Watch の分は 既定の終わり方に戻る) ctx を終える。2 度呼んでも 誤りでない。呼び手は stop を必ず呼ぶ (defer)。
         Watch を 2 つ並べれば 1 つの signal で 両方の ctx が終わる。signal の組は SIGTERM と SIGINT に決めてあり 呼び手は選ばない。
         WatchWithHangup(parent) は Watch と同じ形で SIGHUP (端末・ssh の切断) も受ける。Cause の文は 受けた signal の名 (hangup) を含む。
+        StopSignalOf(err) は err (context.Cause(ctx)・それを %w で包んだ誤り) が 止める頼みなら 受けた signal と true を返す (文を読まずに 型で引く)。
+        止める頼みでない誤り・nil は (nil, false)。real と mock の Send で終えた ctx の Cause で 同じく引ける。
         受けている間は SIGHUP を無視していても (nohup・Session.Detach) 受ける。stop の後 SIGHUP の扱いは WatchWithHangup の前に戻る
         (無視していた process は 無視に戻る = Detach した process が stop の後に SIGHUP で終わらない)。並べた WatchWithHangup は 最後の stop で戻す。
         組を SIGHUP より広げない (止める頼みでない signal は 受けない)。unix でない OS では SIGHUP が届かず Watch と同じに振る舞う。

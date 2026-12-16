@@ -34,7 +34,23 @@ func contains(set []os.Signal, sig os.Signal) bool {
 	return false
 }
 
-// StopCause は sig を受けて終わった ctx の Cause (ErrStopRequested に当たり 文に signal の名を含む)。
-func StopCause(sig os.Signal) error {
-	return fmt.Errorf("%w (%s)", ErrStopRequested, sig)
+// StopRequested は sig を受けて終わった ctx の Cause。ErrStopRequested に当たり 文に signal の名を含む。
+type StopRequested struct {
+	Signal os.Signal
+}
+
+func (e *StopRequested) Error() string { return fmt.Sprintf("%s (%s)", ErrStopRequested, e.Signal) }
+
+func (e *StopRequested) Unwrap() error { return ErrStopRequested }
+
+// StopCause は sig を受けて終わった ctx の Cause を返す。
+func StopCause(sig os.Signal) error { return &StopRequested{Signal: sig} }
+
+// SignalOf は err が 止める頼みなら 受けた signal と true を返す。
+func SignalOf(err error) (os.Signal, bool) {
+	var r *StopRequested
+	if errors.As(err, &r) {
+		return r.Signal, true
+	}
+	return nil, false
 }
