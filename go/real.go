@@ -745,6 +745,9 @@ func checkStart(c Cmd) error {
 	if c.KillGroup || c.KillGrace != 0 {
 		set = append(set, "KillGroup・KillGrace")
 	}
+	if c.NewSession {
+		set = append(set, "NewSession")
+	}
 	if c.Stdout != nil || c.Stderr != nil {
 		set = append(set, "Stdout・Stderr")
 	}
@@ -792,6 +795,9 @@ func checkExec(c Cmd) error {
 	if c.KillGroup || c.KillGrace != 0 {
 		set = append(set, "KillGroup・KillGrace")
 	}
+	if c.NewSession {
+		set = append(set, "NewSession")
+	}
 	if c.Stdout != nil || c.Stderr != nil {
 		set = append(set, "Stdout・Stderr")
 	}
@@ -824,6 +830,13 @@ func (p realProc) Run(ctx context.Context, c Cmd) (Result, error) {
 	cmd := exec.CommandContext(ctx, file, c.Args...)
 	cmd.Dir = c.Dir
 	cmd.Env = append(withoutNames(os.Environ(), c.Unset), c.Env...)
+	if c.NewSession {
+		attr, err := newSessionAttr()
+		if err != nil {
+			return Result{}, fmt.Errorf("outside: program %s: %w", c.Name, err)
+		}
+		cmd.SysProcAttr = attr
+	}
 	if c.Stdin != nil {
 		cmd.Stdin = bytes.NewReader(c.Stdin)
 	}

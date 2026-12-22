@@ -19,6 +19,7 @@ var execBadCmds = map[string]outside.Cmd{
 	"StdoutLimit": {Name: "helper", StdoutLimit: 1},
 	"KillGroup":   {Name: "helper", KillGroup: true},
 	"KillGrace":   {Name: "helper", KillGrace: 1},
+	"NewSession":  {Name: "helper", NewSession: true},
 	"Stdout":      {Name: "helper", Stdout: &bytes.Buffer{}},
 	"Stderr":      {Name: "helper", Stderr: &bytes.Buffer{}},
 }

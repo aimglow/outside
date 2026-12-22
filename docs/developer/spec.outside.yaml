@@ -94,6 +94,21 @@ cases:
       real: Run は ctx の誤りを包み Killed = true。孫の pid に signal 0 が届かない (止まっている)。SIGTERM を無視する子も KillGrace の後に止まる。自分で終えた子は Killed = false で誤り無し。
       mock: Killed = true と ctx の誤り。Cmds() に KillGroup・KillGrace が残る。
 
+  - id: TC-OUT-PROC-NEW-SESSION
+    requirement: REQ-OUT-CONTRACT
+    behavior: >
+      NewSession の子は 新しい session の頭で起き 制御端末を持たない。出力・標準入力・終了 code・ctx の終わりの扱いは NewSession = false と同じ。
+      KillGroup と一緒でも起き 孫まで止まる。Exec・Start に渡すのは 誤り。mock は Cmds() に NewSession が残る。
+    input: >
+      real = helper (この test の実行 file) が session・process group・/dev/tty を開けるか・標準入力の中身を書き exit 3 で終える。false と true で撃つ。
+      script(1) の pty の中で (制御端末を持つ親から) 同じ helper を false と true で撃つ。
+      孫を起こして待つ helper を NewSession と KillGroup で起こし ctx を cancel で切る (SIGTERM で止まる形・SIGTERM を無視する形)。NewSession だけで 眠る helper を切る。
+      mock = NewSession を持つ Cmd。Exec・Start に NewSession。
+    expect: >
+      real: true の子は session = process group = 自分の pid で 親の session と違う。false の子の session は 親と同じ。標準出力の中身・標準誤り・ExitCode は 両方で同じ。
+      pty の中: 親と false の子は /dev/tty を開け true の子は開けない。KillGroup と一緒の子と孫は 同じ新しい session に居て 切ると 両方止まり Killed = true。NewSession だけの子も Killed = true。
+      Exec・Start は real と mock で 誤り。mock: Cmds() の NewSession = 渡した値。
+
   - id: TC-OUT-PROC-UNSET
     requirement: REQ-OUT-CONTRACT
     behavior: Cmd.Unset の名は 親の環境変数に在っても 子へ渡らない。Env で同じ名を足せば Env の値が渡る。mock は Unset を記録し 親の環境変数を読まない。

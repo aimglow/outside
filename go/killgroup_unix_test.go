@@ -94,9 +94,15 @@ type runOut struct {
 	err error
 }
 
-// startSpawn は helper の spawn 役を KillGroup で起こし 子と孫の pid が書かれるまで待つ。
-// 終わりに group と孫へ SIGKILL を送り 孫を残さない。
+// startSpawn は startSpawnCmd を NewSession = false で呼ぶ。
 func startSpawn(t *testing.T, ctx context.Context, mode string, grace time.Duration) (child, grandchild int, done <-chan runOut) {
+	t.Helper()
+	return startSpawnCmd(t, ctx, mode, outside.Cmd{KillGroup: true, KillGrace: grace})
+}
+
+// startSpawnCmd は helper の spawn 役を cmd (Name と Args は ここで決める) で起こし 子と孫の pid が書かれるまで待つ。
+// 終わりに group と孫へ SIGKILL を送り 孫を残さない。
+func startSpawnCmd(t *testing.T, ctx context.Context, mode string, cmd outside.Cmd) (child, grandchild int, done <-chan runOut) {
 	t.Helper()
 	self, err := os.Executable()
 	if err != nil {
@@ -104,12 +110,10 @@ func startSpawn(t *testing.T, ctx context.Context, mode string, grace time.Durat
 	}
 	pidFile := filepath.Join(testDir(t), "pids")
 	p := outside.NewProc(map[string]string{"helper": self})
+	cmd.Name, cmd.Args = "helper", []string{"outside-helper", "spawn", pidFile, mode}
 	ch := make(chan runOut, 1)
 	go func() {
-		res, err := p.Run(ctx, outside.Cmd{
-			Name: "helper", Args: []string{"outside-helper", "spawn", pidFile, mode},
-			KillGroup: true, KillGrace: grace,
-		})
+		res, err := p.Run(ctx, cmd)
 		ch <- runOut{res, err}
 	}()
 	deadline := time.Now().Add(30 * time.Second)

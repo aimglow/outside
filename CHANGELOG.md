@@ -433,3 +433,12 @@ exit = 0 違反なし / 1 違反あり / 3 読めない (判定不能)。
 - lint-ts: `pnpm-lock.yaml` の cross-spawn (eslint が引く間接の依存) を 7.0.6 から 7.1.2 へ上げた。GHSA-ghv9-86vm-4v8m・GHSA-w3gc-668g-rf8f・GHSA-m6qr-m48x-3xhh (Windows での command と引数の injection) の直った版。
   - lint の規則・`eslint.config.js`・`package.json` は 変わらない。lock の他の package の版も 変わらない。
 - 利用する側がやる事: `./scripts/sync-outside.sh lint-ts lint-ts/v0.1.1` で写しを替える。project の根の lock に cross-spawn 7.1.1 より前が在れば そちらは project で上げる。
+
+## go/v0.29.0 (2026-12-23)
+
+- go: Cmd に `NewSession bool` を足した (Run だけが使う)。true なら 子を 新しい session の頭 (setsid) で起こす = 子は 親の制御端末を継がず /dev/tty を開けない。ccark #10018 の頼み。
+  - 入出力・終わりを待つ事・終了 code・ctx の終わりの扱いは false の時と同じ (切り離さない。切り離して起こすのは Start)。
+  - KillGroup と一緒に使える (子の pid が group の番号)。NewSession だけなら ctx の終わりで 子だけを止める。
+  - 端末からの signal (Ctrl-C の SIGINT・切断の SIGHUP) は 子に届かなくなる = 止めるのは ctx だけ。呼び手が StopSignal の Watch 等で ctx を終える。
+  - unix でない OS では 誤り。Exec・Start に渡すのは 誤り。mock は `Cmds()` に残る。
+- 利用する側がやる事: 今の code は 直さなくてよい (false = 今までの形)。端末へ直に問う program を 端末の無い形で走らせる所だけ true にする。

@@ -27,7 +27,7 @@ func execProcess(string, []string, []string) error {
 
 // newSessionAttr は unix でない OS では 誤り (新しい session を持たない)。
 func newSessionAttr() (*syscall.SysProcAttr, error) {
-	return nil, errors.New("Start は unix でない OS では使えない")
+	return nil, errors.New("新しい session (Start・Cmd.NewSession) は unix でない OS では使えない")
 }
 
 // detachProcess は unix でない OS では 誤り。

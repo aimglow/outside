@@ -49,7 +49,7 @@ type killGroup struct {
 // groupGoneWait は SIGKILL の後に group が消えるのを待つ上限。
 const groupGoneWait = time.Second
 
-// newKillGroup は cmd を 新しい process group で起こす形にする。
+// newKillGroup は cmd を 新しい process group で起こす形にする (Setsid を先に決めた cmd は その session の group を使う)。
 // ctx が終わると Cancel が group 全体へ SIGTERM を送り、WaitDelay (= grace) が 子と pipe を待つ上限になる。
 // grace を過ぎて group に まだ居る物は finish が SIGKILL で止める。
 // before は SIGTERM を送る前に 子の pid (= group の番号) で呼ぶ。
@@ -57,7 +57,8 @@ func newKillGroup(cmd *exec.Cmd, grace time.Duration, stop *procStop, before fun
 	if cmd.SysProcAttr == nil {
 		cmd.SysProcAttr = &syscall.SysProcAttr{}
 	}
-	cmd.SysProcAttr.Setpgid = true
+	// 新しい session の頭は 既に 新しい group の頭 (session の頭の setpgid は EPERM で 子を起こせない)。
+	cmd.SysProcAttr.Setpgid = !cmd.SysProcAttr.Setsid
 	cmd.Cancel = func() error {
 		before(cmd.Process.Pid)
 		err := syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)

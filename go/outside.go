@@ -216,6 +216,11 @@ type Cmd struct {
 	KillGroup bool
 	// KillGrace は KillGroup の SIGTERM から SIGKILL までの猶予。0 以下は 5s。
 	KillGrace time.Duration
+	// NewSession が true なら Run は 子を 新しい session の頭 (setsid) で起こす。子は 親の制御端末を継がず /dev/tty を開けない。
+	// 入出力・終わりを待つ事・ctx の終わりの扱いは false の時と同じ (切り離さない。切り離すのは Start)。端末からの signal (SIGINT・SIGHUP) は 子に届かない。
+	// KillGroup と一緒に使える (子の pid が group の番号)。NewSession だけなら ctx の終わりで 子だけを止める。
+	// session を持たない OS (unix でない) では 誤り (黙って 親の session で起こさない)。Exec・Start では 誤り。
+	NewSession bool
 	// Stdout が nil でなければ 子の標準出力は 出た順に ここへ流れ Result.Stdout は 空。Run は 子が終わり 出力を渡し終えてから戻る
 	// (読みながら待つ時は Run を goroutine で呼び io.Pipe 等の先を読む。writer が止まると 子も書けずに止まる)。
 	// Write の誤りは Run の誤りになる。StdoutLimit (0 より大) と一緒に渡すのは 誤り (子を起こさない)。

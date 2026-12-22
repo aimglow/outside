@@ -20,7 +20,7 @@ func startErrContract(t *testing.T, p outside.Proc, out outside.FS) {
 	}
 	for field, c := range map[string]outside.Cmd{
 		"Stdin": {Name: "helper", Stdin: []byte("s")}, "StdoutLimit": {Name: "helper", StdoutLimit: 1},
-		"KillGroup": {Name: "helper", KillGroup: true}, "Stdout": {Name: "helper", Stdout: &bytes.Buffer{}},
+		"KillGroup": {Name: "helper", KillGroup: true}, "NewSession": {Name: "helper", NewSession: true}, "Stdout": {Name: "helper", Stdout: &bytes.Buffer{}},
 	} {
 		if _, err := p.Start(c, out, "o.log"); err == nil {
 			t.Errorf("%s を渡した Start が 誤りを返さない", field)
