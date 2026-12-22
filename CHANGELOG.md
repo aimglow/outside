@@ -427,3 +427,9 @@ exit = 0 違反なし / 1 違反あり / 3 読めない (判定不能)。
   - ctx で止めた子 (KillGroup を含む) も 待ち終えた後の値。起こせなかった時と 測る口を持たない OS (darwin・linux・freebsd・netbsd・openbsd・dragonfly の外) は Known = false で 0 (測った 0 ではない)。
   - mock は 宣言の関数が返した Usage の儘 (決めなければ Known = false)。
 - 利用する側がやる事: exec.Cmd の ProcessState.SysUsage を自前で読んでいる所は Result.Usage へ替える。Result を == や DeepEqual で比べている所は Usage を外す (実の子では 毎回変わる)。
+
+## lint-ts/v0.1.1 (2026-12-23)
+
+- lint-ts: `pnpm-lock.yaml` の cross-spawn (eslint が引く間接の依存) を 7.0.6 から 7.1.2 へ上げた。GHSA-ghv9-86vm-4v8m・GHSA-w3gc-668g-rf8f・GHSA-m6qr-m48x-3xhh (Windows での command と引数の injection) の直った版。
+  - lint の規則・`eslint.config.js`・`package.json` は 変わらない。lock の他の package の版も 変わらない。
+- 利用する側がやる事: `./scripts/sync-outside.sh lint-ts lint-ts/v0.1.1` で写しを替える。project の根の lock に cross-spawn 7.1.1 より前が在れば そちらは project で上げる。
