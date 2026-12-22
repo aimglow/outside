@@ -340,6 +340,14 @@ func (f limitFS) AppendFile(p string, data []byte) error {
 	return f.inner.AppendFile(c, data)
 }
 
+func (f limitFS) OverwriteAt(p string, off int64, data []byte) error {
+	c, err := f.check(p)
+	if err != nil {
+		return err
+	}
+	return f.inner.OverwriteAt(c, off, data)
+}
+
 func (f limitFS) MkdirAll(p string) error {
 	c, err := f.check(p)
 	if err != nil {

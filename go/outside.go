@@ -102,7 +102,7 @@ func (id FileID) Known() bool { return id != FileID{} }
 
 // FS は 宣言した根の下の file を読む・書く・一覧する。
 // 新しく作る file と dir の権限は FS を作る時に決まる (NewFS = file 0644・dir 0755、NewPrivateFS = file 0600・dir 0700)。
-// 既に在る file を WriteFile・AppendFile しても 権限は変えない。
+// 既に在る file を WriteFile・AppendFile・OverwriteAt しても 権限は変えない。
 // path は 根からの相対 (区切りは /)。根の外の path は ErrOutsideRoot。
 // 無い path は errors.Is(err, fs.ErrNotExist) で判る。
 type FS interface {
@@ -118,6 +118,12 @@ type FS interface {
 	Open(path string) (io.ReadCloser, error)
 	// AppendFile は file の末尾に data を足す。file が無ければ作り 親の dir が無ければ作る。
 	AppendFile(path string, data []byte) error
+	// OverwriteAt は 既に在る普通の file の off から len(data) bytes を その場で上書きし fsync してから返す。
+	// file を 作らず・伸ばさず・切り詰めず、実体 (FileInfo.ID) と権限を変えない (別の process が開いたままの file を直す時に使う)。
+	// 無い path は fs.ErrNotExist。dir・普通の file でない物・off が負・off+len(data) が今の file 長を越える は 誤りで 1 byte も書かない。
+	// 空の data は 同じ確かめの後 何も書かずに nil。確かめと書き込みの間に 他の process が file を縮めれば 書いた所まで伸びうる
+	// (縮める相手が居る file は 呼び手が排他を取る)。途中の I/O の誤りの後は 一部だけ書けている事がある。
+	OverwriteAt(path string, off int64, data []byte) error
 	// MkdirAll は path と その親の dir を 無ければ作る。在れば 何もしない。途中が file なら 誤り。
 	MkdirAll(path string) error
 	// Lstat は symlink を辿らずに見る。symlink は FileInfo.IsSymlink で名乗る。

@@ -338,6 +338,49 @@ func (f realFS) AppendFile(p string, data []byte) error {
 	return file.Close()
 }
 
+// OverwriteAt は 開く前に 普通の file かを見る (named pipe を書く形で開くと 読み手が来るまで止まる)。長さは 開いた file で見る。
+func (f realFS) OverwriteAt(p string, off int64, data []byte) error {
+	r, c, err := f.open(p)
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	info, err := r.Stat(c)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return &fs.PathError{Op: "overwrite", Path: c, Err: errors.New("普通の file でない")}
+	}
+	file, err := r.OpenFile(c, os.O_WRONLY, 0)
+	if err != nil {
+		return err
+	}
+	if err := overwriteOpen(file, c, off, data); err != nil {
+		file.Close()
+		return err
+	}
+	return file.Close()
+}
+
+// overwriteOpen は 開いた file の範囲を確かめ data を書いて fsync する。
+func overwriteOpen(file *os.File, c string, off int64, data []byte) error {
+	info, err := file.Stat()
+	if err != nil {
+		return err
+	}
+	if err := rule.CheckOverwrite(info.Size(), off, len(data)); err != nil {
+		return &fs.PathError{Op: "overwrite", Path: c, Err: err}
+	}
+	if len(data) == 0 {
+		return nil
+	}
+	if _, err := file.WriteAt(data, off); err != nil {
+		return err
+	}
+	return file.Sync()
+}
+
 func (f realFS) MkdirAll(p string) error {
 	r, c, err := f.open(p)
 	if err != nil {

@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"path"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -22,7 +23,7 @@ import (
 type Tree map[string]string
 
 // FS は memory の上の木。disk を触らない。symlink の節 (Symlink で作る) を持つ。
-// 辿る操作 (ReadFile・WriteFile・AppendFile・ReadDir・Stat・Open・MkdirAll) は 根の中に解ける target だけを辿る
+// 辿る操作 (ReadFile・WriteFile・AppendFile・OverwriteAt・ReadDir・Stat・Open・MkdirAll) は 根の中に解ける target だけを辿る
 // (相対の target は link の dir からの相対。絶対 path と 根の外へ出る target は ErrOutsideRoot。循環は 上限で誤り)。
 // Lstat・Remove・RemoveAll・Rename・Readlink は 最後の名前の symlink を辿らず link 自身を扱う (途中の dir の symlink は辿る)。
 // 新しく作る file と dir の権限は 作り方で決まる (NewFS = file 0644・dir 0755、NewPrivateFS = file 0600・dir 0700)。
@@ -126,7 +127,7 @@ func NewPrivateFS(tree Tree) (*FS, error) {
 }
 
 // NewReadOnlyFS は tree から 読み取り専用の file を置く FS を作る。作る file は 0444・dir は 0755 (tree で宣言した物も同じ)。
-// 持ち主の書く bit が無い 既に在る file への WriteFile・AppendFile は fs.ErrPermission (real と同じ)。
+// 持ち主の書く bit が無い 既に在る file への WriteFile・AppendFile・OverwriteAt は fs.ErrPermission (real と同じ)。
 func NewReadOnlyFS(tree Tree) (*FS, error) {
 	return newFS(tree, 0o444, 0o755)
 }
@@ -484,6 +485,42 @@ func (f *FS) AppendFile(p string, data []byte) error {
 	f.st.mu.Lock()
 	defer f.st.mu.Unlock()
 	return f.write("append", c, data, true)
+}
+
+// OverwriteAt は 既に在る file の中身を その場で上書きする。長さ・識別・権限は変えない。誤りの組は real と同じ。記録の Args は path と off。
+func (f *FS) OverwriteAt(p string, off int64, data []byte) error {
+	f.record("OverwriteAt", p, strconv.FormatInt(off, 10))
+	c, err := rule.CleanRel(p)
+	if err != nil {
+		return err
+	}
+	f.st.mu.Lock()
+	defer f.st.mu.Unlock()
+	r, err := f.resolve(c, true)
+	if err != nil {
+		return err
+	}
+	if f.st.dirs[r] {
+		return pathErr("overwrite", c, errors.New("普通の file でない"))
+	}
+	old, ok := f.st.files[r]
+	if !ok {
+		return pathErr("overwrite", c, fs.ErrNotExist)
+	}
+	if f.st.perms[r]&0o200 == 0 {
+		return pathErr("overwrite", c, fs.ErrPermission)
+	}
+	if err := rule.CheckOverwrite(int64(len(old)), off, len(data)); err != nil {
+		return pathErr("overwrite", c, err)
+	}
+	if len(data) == 0 {
+		return nil
+	}
+	out := append([]byte(nil), old...)
+	copy(out[off:], data)
+	f.st.files[r] = out
+	f.touch(r)
+	return nil
 }
 
 func (f *FS) MkdirAll(p string) error {

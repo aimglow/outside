@@ -148,18 +148,23 @@ ports:
       mock: 渡した表だけを返す。表に無い名前は 無い と返す。Set・Unset は その表を書き換える (機体の環境変数は 読まず 変えない)。名前と値の誤りは real と同じ。
     - name: FS
       does: 宣言した根の下の file を読む・書く・一覧する。
-      methods: [ReadFile, WriteFile, ReadDir, Stat, Remove, Open, AppendFile, MkdirAll, Lstat, Rename, RemoveAll, Symlink, Readlink]
+      methods: [ReadFile, WriteFile, ReadDir, Stat, Remove, Open, AppendFile, OverwriteAt, MkdirAll, Lstat, Rename, RemoveAll, Symlink, Readlink]
       rule: >
         根の外の path は 誤り (Rename は 両方の path)。IOFS(FS) は io/fs.FS として読ませる (io/fs を受ける値の関数へ渡す)。
         Open は 読むだけの io.ReadCloser (stream で読む)。AppendFile は 無ければ作り 末尾に足す。Lstat は symlink を辿らず FileInfo.IsSymlink で名乗る。
+        OverwriteAt(path, off, data) は 既に在る普通の file の off から len(data) bytes を その場で上書きし fsync してから返す (pwrite)。file を 作らず・伸ばさず・切り詰めず、実体 (FileInfo.ID) と権限を変えない
+        (別の process が 開いたままの file を直す時に使う = Rename の付け替えでは その process の fd が 古い実体に残る)。symlink は 根の中で辿る。
+        無い path は fs.ErrNotExist (作らない。親の dir も作らない)。dir と 普通の file でない物 (named pipe・socket・device) は 誤り (開いて止まらない)。
+        off が負・off+len(data) が 今の file 長を越える は 誤りで 1 byte も書かない (range の規則は real と mock で同じ関数)。空の data は 同じ確かめを通った後 何も書かずに nil。
+        確かめと書き込みは 1 つの操作ではない = 間に他の process が file を縮めれば 書いた所まで伸びうる。途中の I/O の誤りの後は 一部だけ書けている事がある。縮める相手が居る file は 呼び手が排他を取る。
         RemoveAll は 根そのものを消さない (誤り)。無い path の RemoveAll は 誤りでない。
         Symlink(target, link) は 根の中の link に target (文字列のまま) を指す symlink を作る。link に symlink が在れば 貼り替える (一時の名前で作ってから付け替える = 途中で link が無い時を作らない)。
         link が file か dir なら 誤り。link の親の dir が無ければ 誤り。根の外を指す target も 作るだけなら誤りにしない (辿る時に 根の外は誤り)。
         Readlink(link) は 記録した target を返す。symlink でなければ 誤り。
         権限: FS は 作る時に 自分が作る file と dir の権限を決める。既定 (NewFS) = file 0644・dir 0755。秘密を置く FS (NewPrivateFS) = file 0600・dir 0700 (同じ機体の他の user に読ませない)。
         読み取り専用の file を置く FS (NewReadOnlyFS) = file 0444・dir 0755 (完了の印など 一度書いたら上書きさせない物)。
-        実行 file を置く FS (NewExecFS) = file 0755・dir 0755 (test が PATH や差込点に置く 偽の program の script 等)。持ち主の書く bit が無い 既に在る file への WriteFile・AppendFile は fs.ErrPermission (real は OS が止める。mock も同じ誤り。どの作り方の FS から書いても同じ)。
-        呼び出しごとに権限を渡す口は持たない (渡し忘れで秘密が 0644 で書かれる形を作らない)。既に在る file を WriteFile・AppendFile しても 権限は変えない。
+        実行 file を置く FS (NewExecFS) = file 0755・dir 0755 (test が PATH や差込点に置く 偽の program の script 等)。持ち主の書く bit が無い 既に在る file への WriteFile・AppendFile・OverwriteAt は fs.ErrPermission (real は OS が止める。mock も同じ誤り。どの作り方の FS から書いても同じ)。
+        呼び出しごとに権限を渡す口は持たない (渡し忘れで秘密が 0644 で書かれる形を作らない)。既に在る file を WriteFile・AppendFile・OverwriteAt しても 権限は変えない。
         Stat・Lstat の FileInfo.Mode は 権限の bit (fs.FileMode の Perm)。
         FileInfo.ModTime は file の最終更新時刻 (書けば その時の時刻・Rename は保つ)。dir と Lstat が見た symlink は 零の時刻 (dir の時刻は 中の出入りで動くので 持たない)。
         Stat は 辿った先の file の時刻。IOFS の ModTime も 同じ値。

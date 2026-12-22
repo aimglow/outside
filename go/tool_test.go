@@ -205,13 +205,14 @@ func TestRunTool_TC_OUT_RUNTOOL_OK(t *testing.T) {
 					rc.Close()
 				}
 				outsideOps := map[string]func() error{
-					"Open":       func() error { _, err := s.FS.Open("other/no.txt"); return err },
-					"AppendFile": func() error { return s.FS.AppendFile("other/no.txt", []byte("x")) },
-					"MkdirAll":   func() error { return s.FS.MkdirAll("other/d") },
-					"Lstat":      func() error { _, err := s.FS.Lstat("other/no.txt"); return err },
-					"RemoveAll":  func() error { return s.FS.RemoveAll("other") },
-					"Rename 先":   func() error { return s.FS.Rename("data/in.txt", "other/in.txt") },
-					"Rename 元":   func() error { return s.FS.Rename("other/no.txt", "data/no.txt") },
+					"Open":        func() error { _, err := s.FS.Open("other/no.txt"); return err },
+					"AppendFile":  func() error { return s.FS.AppendFile("other/no.txt", []byte("x")) },
+					"OverwriteAt": func() error { return s.FS.OverwriteAt("other/no.txt", 0, []byte("x")) },
+					"MkdirAll":    func() error { return s.FS.MkdirAll("other/d") },
+					"Lstat":       func() error { _, err := s.FS.Lstat("other/no.txt"); return err },
+					"RemoveAll":   func() error { return s.FS.RemoveAll("other") },
+					"Rename 先":    func() error { return s.FS.Rename("data/in.txt", "other/in.txt") },
+					"Rename 元":    func() error { return s.FS.Rename("other/no.txt", "data/no.txt") },
 				}
 				for name, op := range outsideOps {
 					if err := op(); !errors.Is(err, outside.ErrOutsideRoot) {

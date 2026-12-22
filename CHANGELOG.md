@@ -442,3 +442,11 @@ exit = 0 違反なし / 1 違反あり / 3 読めない (判定不能)。
   - 端末からの signal (Ctrl-C の SIGINT・切断の SIGHUP) は 子に届かなくなる = 止めるのは ctx だけ。呼び手が StopSignal の Watch 等で ctx を終える。
   - unix でない OS では 誤り。Exec・Start に渡すのは 誤り。mock は `Cmds()` に残る。
 - 利用する側がやる事: 今の code は 直さなくてよい (false = 今までの形)。端末へ直に問う program を 端末の無い形で走らせる所だけ true にする。
+
+## go/v0.30.0 (2026-12-23)
+
+- go: FS に `OverwriteAt(path string, off int64, data []byte) error` を足した。既に在る普通の file の途中を その場で上書きし fsync してから返す (pwrite)。file を 作らず・伸ばさず・切り詰めず、実体 (FileInfo.ID) と権限を変えない = 別の process が O_APPEND 等で開いたままの file を直せる。ccark #10018 の頼み。
+  - 無い path は fs.ErrNotExist、書く bit の無い file は fs.ErrPermission、根の外は ErrOutsideRoot。dir・普通の file でない物 (named pipe 等)・off が負・off+len(data) が今の file 長を越える は 誤りで 1 byte も書かない。空の data は 同じ確かめの後 何も書かずに nil。
+  - 確かめと書き込みは 1 つの操作ではない: 間に他の process が file を縮めれば 書いた所まで伸びうる (縮める相手が居る file は 呼び手が排他を取る)。途中の I/O の誤りの後は 一部だけ書けている事がある。
+  - mock は 同じ誤りの組で Size・ID・Mode を保ち、WithClock の FS では ModTime が その今になる。RunTool の FS は fs_roots の外を止める。
+- 利用する側がやる事: outside.FS を自前で実装している型は OverwriteAt を足す (outside.FS を埋め込んだ型と outside の mock は 不要)。

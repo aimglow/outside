@@ -14,7 +14,7 @@ import (
 var designPorts = map[string][]string{
 	"Clock":      {"Now", "Sleep", "NewTimer", "NewTicker", "After"},
 	"Env":        {"Lookup", "Set", "Unset"},
-	"FS":         {"ReadFile", "WriteFile", "ReadDir", "Stat", "Remove", "Open", "AppendFile", "MkdirAll", "Lstat", "Rename", "RemoveAll", "Symlink", "Readlink"},
+	"FS":         {"ReadFile", "WriteFile", "ReadDir", "Stat", "Remove", "Open", "AppendFile", "OverwriteAt", "MkdirAll", "Lstat", "Rename", "RemoveAll", "Symlink", "Readlink"},
 	"Proc":       {"Run", "LookPath", "Exec", "Start"},
 	"Workdir":    {"New", "Path", "Cleanup", "FS"},
 	"SysInfo":    {"Hostname", "HomeDir", "ConfigDir", "CacheDir", "Getwd", "Executable", "Pid", "Ppid", "IsTTY"},

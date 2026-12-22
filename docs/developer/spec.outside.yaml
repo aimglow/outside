@@ -30,6 +30,18 @@ cases:
     input: 書いた file を Open で読む / AppendFile 2 回 / MkdirAll の入れ子 / Rename (根の中・根の外) / RemoveAll (dir・無い path・根) / Lstat (real は symlink を自分で作る)
     expect: Open で書いた中身が読める・無い path は fs.ErrNotExist。AppendFile は 足した順に並ぶ。Rename の根の外は 誤り。RemoveAll は 中身ごと消え 無い path は 誤りでなく 根は 誤り。Lstat は symlink を IsSymlink で名乗る (mock の FS の symlink は TC-OUT-FS-SYMLINK で作る)。
 
+  - id: TC-OUT-FS-OVERWRITE
+    requirement: REQ-OUT-CONTRACT
+    behavior: >
+      OverwriteAt は 既に在る普通の file の途中を その場で上書きし 長さ・ID・Mode を変えない。範囲の外・無い file・dir・普通の file でない物・書く bit の無い file・根の外は 誤りで 中身は変わらない。
+    input: >
+      real と mock に同じ組 = 10 bytes の file の 先頭・途中・末尾ちょうど / symlink 越し / 空の data (off = 0・off = 長さ・off が長さを越える) /
+      off が負・末尾を 1 byte 越える・off が長さを越える・off が int64 の上限 / 無い path (親の dir も無い)・dir・根・根の外 / 0444 の file / RunTool の fs_roots の外。
+      real だけ = 別の fd が O_APPEND で開いたままの file を上書きし その fd から追記する / named pipe / 根の外を指す symlink / os.Chtimes で 2001 年にした file。mock だけ = WithClock の clock を進めてから上書き・空の data。
+    expect: >
+      上書きした所だけが変わり Size・ID・Mode は前と同じ。誤りの後の中身は前と同じ。無い path は fs.ErrNotExist で 何も作られない。0444 は fs.ErrPermission。根の外は ErrOutsideRoot。
+      real: 開いたままの fd の追記は 上書きした後の同じ file の末尾に並ぶ。named pipe は 止まらずに誤り。ModTime は 今へ動く。mock: ModTime は 進めた今、空の data では動かない。
+
   - id: TC-OUT-FS-PERM
     requirement: REQ-OUT-CONTRACT
     behavior: NewFS の FS が作る file は 0644・dir は 0755、NewPrivateFS の FS が作る file は 0600・dir は 0700。Stat の Mode で読める。既に在る file への書き込みは 権限を変えない。
