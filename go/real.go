@@ -12,9 +12,11 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"os/user"
 	"path"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -259,9 +261,9 @@ func (f realFS) Stat(p string) (FileInfo, error) {
 		return FileInfo{}, err
 	}
 	if info.IsDir() {
-		return FileInfo{Name: path.Base(c), IsDir: true, Mode: info.Mode().Perm(), BirthTime: birthTime(info), ID: fileID(info)}, nil
+		return FileInfo{Name: path.Base(c), IsDir: true, Mode: info.Mode().Perm(), BirthTime: birthTime(info), Owner: fileOwner(info), ID: fileID(info)}, nil
 	}
-	return FileInfo{Name: path.Base(c), Size: info.Size(), Mode: info.Mode().Perm(), ModTime: info.ModTime(), BirthTime: birthTime(info), ID: fileID(info)}, nil
+	return FileInfo{Name: path.Base(c), Size: info.Size(), Mode: info.Mode().Perm(), ModTime: info.ModTime(), BirthTime: birthTime(info), Owner: fileOwner(info), ID: fileID(info)}, nil
 }
 
 func (f realFS) Remove(p string) error {
@@ -484,11 +486,11 @@ func (f realFS) Lstat(p string) (FileInfo, error) {
 	switch {
 	case info.Mode()&fs.ModeSymlink != 0:
 		// symlink の権限の bit は OS ごとに違い 使われない ∴ 0。
-		return FileInfo{Name: path.Base(c), IsSymlink: true, BirthTime: birthTime(info), ID: fileID(info)}, nil
+		return FileInfo{Name: path.Base(c), IsSymlink: true, BirthTime: birthTime(info), Owner: fileOwner(info), ID: fileID(info)}, nil
 	case info.IsDir():
-		return FileInfo{Name: path.Base(c), IsDir: true, Mode: info.Mode().Perm(), BirthTime: birthTime(info), ID: fileID(info)}, nil
+		return FileInfo{Name: path.Base(c), IsDir: true, Mode: info.Mode().Perm(), BirthTime: birthTime(info), Owner: fileOwner(info), ID: fileID(info)}, nil
 	}
-	return FileInfo{Name: path.Base(c), Size: info.Size(), Mode: info.Mode().Perm(), ModTime: info.ModTime(), BirthTime: birthTime(info), ID: fileID(info)}, nil
+	return FileInfo{Name: path.Base(c), Size: info.Size(), Mode: info.Mode().Perm(), ModTime: info.ModTime(), BirthTime: birthTime(info), Owner: fileOwner(info), ID: fileID(info)}, nil
 }
 
 func (f realFS) Rename(from, to string) error {
@@ -663,6 +665,34 @@ func (realSysInfo) Pid() int { return os.Getpid() }
 func (realSysInfo) Ppid() int { return os.Getppid() }
 
 func (realSysInfo) Uid() int { return os.Getuid() }
+
+func (realSysInfo) UserNameOf(uid int) (string, bool, error) {
+	if err := rule.CheckAccountID(uid); err != nil {
+		return "", false, err
+	}
+	u, err := user.LookupId(strconv.Itoa(uid))
+	if none := user.UnknownUserIdError(0); errors.As(err, &none) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("outside: user %d の名前を引けない: %w", uid, err)
+	}
+	return u.Username, true, nil
+}
+
+func (realSysInfo) GroupNameOf(gid int) (string, bool, error) {
+	if err := rule.CheckAccountID(gid); err != nil {
+		return "", false, err
+	}
+	g, err := user.LookupGroupId(strconv.Itoa(gid))
+	if none := user.UnknownGroupIdError(""); errors.As(err, &none) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("outside: group %d の名前を引けない: %w", gid, err)
+	}
+	return g.Name, true, nil
+}
 
 func (realSysInfo) PidAlive(pid int) (bool, error) {
 	if err := rule.CheckPid(pid); err != nil {

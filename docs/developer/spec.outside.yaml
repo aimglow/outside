@@ -104,6 +104,18 @@ cases:
       real (darwin) は 前後の今の間で 更新時刻を先へ直しても 中の出入りでも Rename でも 同じ値、作り直しは 前より後、2001 年へ直すと 2001 年に下がる。devfs と 秒が 0・負 と darwin の外は 零の時刻。
       mock は 置くまで 零、置いた値は 書き込み・SetModTime・clock で動かず Rename に付いて動く。作り直した path と 移した先に前に在った物の値は 残らない。無い path は fs.ErrNotExist、symlink でない path への SetLinkBirthTime は 誤り。
 
+  - id: TC-OUT-FS-OWNER
+    requirement: REQ-OUT-CONTRACT
+    behavior: >
+      FileInfo.Owner は 持ち主の user と group の番号。Stat は 辿った先、Lstat は symlink 自身。書き込みと Rename で動かない。測れない時は Known = false で root (0) と分かれる。
+      mock は SetOwner・SetLinkOwner で置き 置くまで Known = false。
+    input: >
+      real (unix) = test が作った file・dir・symlink / 根を / にした FS で 自分の symlink が指す root の /etc/hosts の Stat と Lstat / 書き込みと Rename の後。real (unix でない) = 書いた file。
+      mock = 置く前 / root の持ち主 (0・0) / 書き込み / Rename (file・symlink・dir ごと・在る file の上へ) / 作り直し / 同じ木の View / 無い path・symlink でない path。
+    expect: >
+      real の作った物は 自分の uid と os の stat が答える gid で Known。symlink の Stat は root の 0、Lstat は 自分の uid。unix でない OS は Known = false。
+      mock は 置くまで Known = false (0 の番号でも root と違う値)。置いた値は 書き込みで動かず Rename に付く。作り直した path と 移した先に前に在った物の値は 残らない。無い path は fs.ErrNotExist、symlink でない path への SetLinkOwner は 誤り。
+
   - id: TC-OUT-FS-ID
     requirement: REQ-OUT-CONTRACT
     behavior: >
@@ -334,6 +346,15 @@ cases:
     expect: >
       自分と 居る番号は true、居ない番号は false で 誤り無し、範囲の外の番号は 誤り。EPERM は 居る、ESRCH は 居ない、他は 誤り。
       mock: UnknownPids は 誤り、AlivePids が nil なら 自分の外は 誤り、空の slice なら 居ない。SetPidAlive の後は その値。
+
+  - id: TC-OUT-SYSINFO-ACCOUNTNAME
+    requirement: REQ-OUT-CONTRACT
+    behavior: UserNameOf・GroupNameOf は 番号の名前を 在る・無い・引けない に分けて返す。
+    input: >
+      real と mock に同じ組 = 0 と 自分の番号 / どの user・group も持たない番号 / 負・32 bit を越える番号。mock だけ = UserNames・GroupNames が nil・空の map。
+    expect: >
+      0 の user は root、自分の番号は os/user が答える名前。持たない番号は 空の名前・false・誤り無し。範囲の外は fs.ErrInvalid。
+      mock は nil なら fs.ErrInvalid でない誤り、空の map なら 無い。片方の表だけを渡しても もう片方は 誤り。
 
   - id: TC-OUT-SYSINFO-EVALSYMLINKS
     requirement: REQ-OUT-CONTRACT

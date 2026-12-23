@@ -33,6 +33,10 @@ type SysInfoValues struct {
 	Links map[string]string
 	// MissingPaths は 無い path (その下も無い)。EvalSymlinks が fs.ErrNotExist を返す。先の無い symlink は target を ここに書く。
 	MissingPaths []string
+	// UserNames・GroupNames は 番号 → 名前。表に無い番号は 無い (ok = false)。nil なら 渡していない = UserNameOf・GroupNameOf は 誤り
+	// (名前が 1 つも無い は 空の map)。
+	UserNames  map[int]string
+	GroupNames map[int]string
 	// AlivePids は 居る process の番号。渡した組に無い番号は 居ない。nil なら 渡していない = PidAlive は 誤り (誰も居ない は 空の slice)。
 	// 自分の Pid は 入れなくても 居る。
 	AlivePids []int
@@ -173,4 +177,27 @@ func (s *SysInfo) IsStdoutTTY() bool {
 func (s *SysInfo) IsStderrTTY() bool {
 	s.record("IsStderrTTY")
 	return s.v.IsStderrTTY
+}
+
+// UserNameOf は UserNames で答える (機体の user を見ない)。番号の誤りは real と同じ。
+func (s *SysInfo) UserNameOf(uid int) (string, bool, error) {
+	s.record("UserNameOf", strconv.Itoa(uid))
+	return nameOf(s.v.UserNames, "UserNames", uid)
+}
+
+// GroupNameOf は GroupNames で答える (機体の group を見ない)。番号の誤りは real と同じ。
+func (s *SysInfo) GroupNameOf(gid int) (string, bool, error) {
+	s.record("GroupNameOf", strconv.Itoa(gid))
+	return nameOf(s.v.GroupNames, "GroupNames", gid)
+}
+
+func nameOf(names map[int]string, field string, id int) (string, bool, error) {
+	if err := rule.CheckAccountID(id); err != nil {
+		return "", false, err
+	}
+	if names == nil {
+		return "", false, fmt.Errorf("outsidemock: 番号 %d の名前を引く表 (%s) が宣言されていない", id, field)
+	}
+	name, ok := names[id]
+	return name, ok, nil
 }

@@ -89,10 +89,11 @@ func TestFSModTime_TC_OUT_FS_MODTIME_mock(t *testing.T) {
 	}
 }
 
-// plainInfo は 2 つの時刻と ID を外した FileInfo (時刻と識別を見ない形の比べに使う。それらは TC-OUT-FS-MODTIME・TC-OUT-FS-BIRTHTIME・TC-OUT-FS-ID が見る)。
+// plainInfo は 2 つの時刻と 持ち主と ID を外した FileInfo (それらを見ない形の比べに使う。それらは TC-OUT-FS-MODTIME・TC-OUT-FS-BIRTHTIME・TC-OUT-FS-OWNER・TC-OUT-FS-ID が見る)。
 func plainInfo(i outside.FileInfo) outside.FileInfo {
 	i.ModTime = time.Time{}
 	i.BirthTime = time.Time{}
+	i.Owner = outside.FileOwner{}
 	i.ID = outside.FileID{}
 	return i
 }

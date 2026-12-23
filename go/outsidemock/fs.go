@@ -48,6 +48,8 @@ type fsState struct {
 	clock  outside.Clock
 	// births は SetBirthTime・SetLinkBirthTime で置いた 作成時刻 (file・dir・symlink の path ごと。置いていなければ 零の時刻)。
 	births map[string]time.Time
+	// owners は SetOwner・SetLinkOwner で置いた 持ち主 (置いていなければ Known = false)。
+	owners map[string]outside.FileOwner
 	// ids は file・dir・symlink の識別 (作った時に 新しい値。書き直し・Rename は保つ)。
 	ids map[string]outside.FileID
 	// locks は 握られている実体 (TryLock)。lockErrs は SetLockErr で決めた 解いた path → 誤り。
@@ -61,9 +63,10 @@ const mockDev = 1
 
 var mockIno atomic.Uint64
 
-// fresh は r に 新しい識別を配り 前に同じ path に在った物の作成時刻を忘れる (作った時だけ呼ぶ)。
+// fresh は r に 新しい識別を配り 前に同じ path に在った物の作成時刻と持ち主を忘れる (作った時だけ呼ぶ)。
 func (f *FS) fresh(r string) {
 	delete(f.st.births, r)
+	delete(f.st.owners, r)
 	f.st.ids[r] = outside.FileID{Dev: mockDev, Ino: mockIno.Add(1)}
 }
 
@@ -116,60 +119,70 @@ func (f *FS) SetModTime(p string, t time.Time) error {
 // SetBirthTime は file か dir の p の BirthTime を t にする (test が 古い dir を宣言する。symlink は辿る。零の時刻で 測れない に戻す)。
 // 置いた値は 書き込み・SetModTime・WithClock の clock で動かず、Rename に付いて動き、消して作り直すと 零に戻る。無い path は fs.ErrNotExist。
 func (f *FS) SetBirthTime(p string, t time.Time) error {
-	c, err := rule.CleanRel(p)
-	if err != nil {
-		return err
-	}
-	f.st.mu.Lock()
-	defer f.st.mu.Unlock()
-	r, err := f.resolve(c, true)
-	if err != nil {
-		return err
-	}
-	if _, ok := f.st.files[r]; !ok && !f.st.dirs[r] {
-		return pathErr("setbirthtime", c, fs.ErrNotExist)
-	}
-	f.st.births[r] = t
-	return nil
+	return f.declare("setbirthtime", p, false, func(r string) { f.st.births[r] = t })
 }
 
 // SetLinkBirthTime は symlink p 自身の BirthTime (Lstat が返す) を t にする。値の動き方は SetBirthTime と同じ。
 // 無い path は fs.ErrNotExist、symlink でなければ 誤り。
 func (f *FS) SetLinkBirthTime(p string, t time.Time) error {
+	return f.declare("setbirthtime", p, true, func(r string) { f.st.births[r] = t })
+}
+
+// SetOwner は file か dir の p の Owner を o にする (symlink は辿る。Known も 渡した儘 = root の持ち物は FileOwner{Known: true})。
+// 置いた値は 書き込みで動かず、Rename に付いて動き、消して作り直すと Known = false に戻る。無い path は fs.ErrNotExist。
+func (f *FS) SetOwner(p string, o outside.FileOwner) error {
+	return f.declare("setowner", p, false, func(r string) { f.st.owners[r] = o })
+}
+
+// SetLinkOwner は symlink p 自身の Owner (Lstat が返す) を o にする。値の動き方は SetOwner と同じ。
+// 無い path は fs.ErrNotExist、symlink でなければ 誤り。
+func (f *FS) SetLinkOwner(p string, o outside.FileOwner) error {
+	return f.declare("setowner", p, true, func(r string) { f.st.owners[r] = o })
+}
+
+// declare は p を解き 在る事を確かめて put を呼ぶ。link が true なら symlink 自身、false なら 辿った先の file か dir。
+func (f *FS) declare(op, p string, link bool, put func(r string)) error {
 	c, err := rule.CleanRel(p)
 	if err != nil {
 		return err
 	}
 	f.st.mu.Lock()
 	defer f.st.mu.Unlock()
-	r, err := f.lpath(c)
+	r, err := f.resolve(c, !link)
 	if err != nil {
 		return err
 	}
-	if _, ok := f.st.links[r]; !ok {
-		if _, isFile := f.st.files[r]; isFile || f.st.dirs[r] {
-			return pathErr("setbirthtime", c, errors.New("symlink ではない"))
-		}
-		return pathErr("setbirthtime", c, fs.ErrNotExist)
+	_, isFile := f.st.files[r]
+	_, isLink := f.st.links[r]
+	switch {
+	case !isFile && !isLink && !f.st.dirs[r]:
+		return pathErr(op, c, fs.ErrNotExist)
+	case link && !isLink:
+		return pathErr(op, c, errors.New("symlink ではない"))
 	}
-	f.st.births[r] = t
+	put(r)
 	return nil
 }
 
-// moveBirths は rf とその下の作成時刻を rt へ移す。rt に前に在った物の作成時刻は 残さない。
-func (f *FS) moveBirths(rf, rt string) {
-	moved := map[string]time.Time{}
-	for name, t := range f.st.births {
+// moveDeclared は rf とその下の作成時刻と持ち主を rt へ移す。rt に前に在った物の値は 残さない。
+func (f *FS) moveDeclared(rf, rt string) {
+	moveKeys(f.st.births, rf, rt)
+	moveKeys(f.st.owners, rf, rt)
+}
+
+func moveKeys[V any](m map[string]V, rf, rt string) {
+	moved := map[string]V{}
+	for name, v := range m {
 		switch {
 		case rule.Within(name, rf):
-			moved[rt+strings.TrimPrefix(name, rf)] = t
-			delete(f.st.births, name)
+			moved[rt+strings.TrimPrefix(name, rf)] = v
+			delete(m, name)
 		case rule.Within(name, rt):
-			delete(f.st.births, name)
+			delete(m, name)
 		}
 	}
-	for name, t := range moved {
-		f.st.births[name] = t
+	for name, v := range moved {
+		m[name] = v
 	}
 }
 
@@ -223,6 +236,7 @@ func newFS(tree Tree, filePerm, dirPerm fs.FileMode) (*FS, error) {
 		perms:  map[string]fs.FileMode{".": dirPerm},
 		mtimes: map[string]time.Time{},
 		births: map[string]time.Time{},
+		owners: map[string]outside.FileOwner{},
 		ids:    map[string]outside.FileID{},
 
 		locks:    map[outside.FileID]bool{},
@@ -457,10 +471,10 @@ func (f *FS) Stat(p string) (outside.FileInfo, error) {
 		return outside.FileInfo{}, err
 	}
 	if data, ok := f.st.files[r]; ok {
-		return outside.FileInfo{Name: path.Base(c), Size: int64(len(data)), Mode: f.st.perms[r], ModTime: f.st.mtimes[r], BirthTime: f.st.births[r], ID: f.st.ids[r]}, nil
+		return outside.FileInfo{Name: path.Base(c), Size: int64(len(data)), Mode: f.st.perms[r], ModTime: f.st.mtimes[r], BirthTime: f.st.births[r], Owner: f.st.owners[r], ID: f.st.ids[r]}, nil
 	}
 	if f.st.dirs[r] {
-		return outside.FileInfo{Name: path.Base(c), IsDir: true, Mode: f.st.perms[r], BirthTime: f.st.births[r], ID: f.st.ids[r]}, nil
+		return outside.FileInfo{Name: path.Base(c), IsDir: true, Mode: f.st.perms[r], BirthTime: f.st.births[r], Owner: f.st.owners[r], ID: f.st.ids[r]}, nil
 	}
 	return outside.FileInfo{}, pathErr("stat", c, fs.ErrNotExist)
 }
@@ -715,13 +729,13 @@ func (f *FS) Lstat(p string) (outside.FileInfo, error) {
 		return outside.FileInfo{}, err
 	}
 	if _, ok := f.st.links[r]; ok {
-		return outside.FileInfo{Name: path.Base(c), IsSymlink: true, BirthTime: f.st.births[r], ID: f.st.ids[r]}, nil
+		return outside.FileInfo{Name: path.Base(c), IsSymlink: true, BirthTime: f.st.births[r], Owner: f.st.owners[r], ID: f.st.ids[r]}, nil
 	}
 	if data, ok := f.st.files[r]; ok {
-		return outside.FileInfo{Name: path.Base(c), Size: int64(len(data)), Mode: f.st.perms[r], ModTime: f.st.mtimes[r], BirthTime: f.st.births[r], ID: f.st.ids[r]}, nil
+		return outside.FileInfo{Name: path.Base(c), Size: int64(len(data)), Mode: f.st.perms[r], ModTime: f.st.mtimes[r], BirthTime: f.st.births[r], Owner: f.st.owners[r], ID: f.st.ids[r]}, nil
 	}
 	if f.st.dirs[r] {
-		return outside.FileInfo{Name: path.Base(c), IsDir: true, Mode: f.st.perms[r], BirthTime: f.st.births[r], ID: f.st.ids[r]}, nil
+		return outside.FileInfo{Name: path.Base(c), IsDir: true, Mode: f.st.perms[r], BirthTime: f.st.births[r], Owner: f.st.owners[r], ID: f.st.ids[r]}, nil
 	}
 	return outside.FileInfo{}, pathErr("lstat", c, fs.ErrNotExist)
 }
@@ -780,7 +794,7 @@ func (f *FS) Rename(from, to string) error {
 	_, dstLink := f.st.links[rt]
 	switch {
 	case isFile:
-		f.moveBirths(rf, rt)
+		f.moveDeclared(rf, rt)
 		delete(f.st.files, rf)
 		delete(f.st.links, rt)
 		f.st.files[rt] = data
@@ -792,7 +806,7 @@ func (f *FS) Rename(from, to string) error {
 		delete(f.st.ids, rf)
 		return nil
 	case isLink:
-		f.moveBirths(rf, rt)
+		f.moveDeclared(rf, rt)
 		delete(f.st.links, rf)
 		delete(f.st.files, rt)
 		delete(f.st.perms, rt)
@@ -804,7 +818,7 @@ func (f *FS) Rename(from, to string) error {
 	if dstFile || dstLink {
 		return linkErr(cf, ct, errors.New("dir を file の上へは移せない"))
 	}
-	f.moveBirths(rf, rt)
+	f.moveDeclared(rf, rt)
 	moved := func(name string) string { return rt + strings.TrimPrefix(name, rf) }
 	files := map[string][]byte{}
 	for name, d := range f.st.files {

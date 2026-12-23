@@ -26,12 +26,12 @@ test を書く前に ccark の `docs/conventions/test-writing.md`（R0〜R7・V1
 | 領域 | 禁止される直接呼び出し | 正しい隔離先 |
 | :--- | :--- | :--- |
 | **時刻・タイマー** | `time.Now`, `time.Sleep`, `new Date()`, `Date.now()`, `DateTime.now()` | `libs/outside/{go,next,angular,flutter}` の `Clock` / `now` |
-| **ファイルシステム** | `os.*`, `node:fs`, `dart:io`, `Directory.current`, `os.TempDir` | `libs/outside/{go,next,flutter}` の `Fs`（仮想パス `/virtual/...` のみ使用） |
+| **ファイルシステム** | `os.*`, `node:fs`, `dart:io`, `Directory.current`, `os.TempDir`, `syscall.Stat_t`（file の持ち主・実体の識別・作成時刻） | `libs/outside/{go,next,flutter}` の `Fs`（仮想パス `/virtual/...` のみ使用。`Stat_t` の値は go の `FileInfo` の `Owner`・`ID`・`BirthTime`） |
 | **file の排他** | `syscall.Flock` | `libs/outside/go` の `FS.TryLock`（待たずに試す。待ちの周回は `Clock`） |
 | **環境変数** | `os.Getenv`, `process.env`, `Platform.environment` | `libs/outside/{go,next,flutter}` の `Getenv` / `env` |
 | **乱数・ID 生成** | `math/rand`, `crypto/rand`, `Math.random()`, `randomUUID()`, `Random()` | `libs/outside/{go,next,angular,flutter}` の `IdGen` (`NewID` / `newId`)。暗号の byte 列 (鍵・nonce・token) は go の `Random` |
 | **外部プロセス実行** | `exec.Command`, `child_process`, `Process.run`, `syscall.Kill(pid, sig)`（signal を送る）, `syscall.Setpriority`（優先度） | `libs/outside/{go,next,flutter}` の `Cmd` / `exec` / `process`（signal は go の `Proc.Signal`・`Proc.SignalGroup`、優先度は `Proc.SetNice`・`Proc.SetNiceGroup`） |
-| **マシン・プロセス情報** | `os.Getpid`, `os.Getuid`, `os.Hostname`, `os.UserHomeDir`, `process.cwd`, `__dirname`, `syscall.Kill(pid, 0)`（生死の確かめ）, `filepath.EvalSymlinks` | `libs/outside/go` の `Sys`（生死は `PidAlive`、symlink を解いた実体の path は `EvalSymlinks`。他言語では仮想固定値を使用） |
+| **マシン・プロセス情報** | `os.Getpid`, `os.Getuid`, `os/user`（`user.Current`・`user.LookupId`・`user.LookupGroupId`）, `os.Hostname`, `os.UserHomeDir`, `process.cwd`, `__dirname`, `syscall.Kill(pid, 0)`（生死の確かめ）, `filepath.EvalSymlinks` | `libs/outside/go` の `Sys`（生死は `PidAlive`、symlink を解いた実体の path は `EvalSymlinks`、user・group の名前は `UserNameOf`・`GroupNameOf`。他言語では仮想固定値を使用） |
 | **止める頼みの signal** | `signal.Notify`, `signal.NotifyContext`, `signal.Ignore`, `signal.Reset` | `libs/outside/go` の `StopSignal` (`Watch`。端末・ssh の切断 (SIGHUP) も受けるなら `WatchWithHangup`。受けた時に終わる ctx を返し、どの signal かは `StopSignalOf(context.Cause(ctx))` で型で引く。test は mock の `Send` で受けた事にする) |
 | **ブラウザ Storage** | `localStorage`, `sessionStorage` | `libs/outside/angular` の `localStorage` / `sessionStorage` |
 | **Cookie / FW API / IPC** | `next/headers` (`cookies()`), `SharedPreferences`, 実 UDS ソケット, 外部 SDK | `libs/platform/*` または `apps/<app>/src/platform/*` |

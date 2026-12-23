@@ -523,3 +523,19 @@ exit = 0 違反なし / 1 違反あり / 3 読めない (判定不能)。
 
 - docs: `filepath.EvalSymlinks` の受け先を go の `SysInfo` (`EvalSymlinks`) に、`syscall.Setpriority` の受け先を go の `Proc.SetNice`・`Proc.SetNiceGroup` に決めた (app-rules.md §2)。
 - 利用する側がやる事: `./scripts/sync-outside.sh docs docs/v0.19.0` で写しを替える。口は go/v0.34.0 から在る。
+
+## go/v0.35.0 (2026-12-24)
+
+- go: FileInfo に `Owner FileOwner` (`UID`・`GID int`、`Known bool`) を足した。file・dir・symlink の持ち主の番号。Stat は 辿った先、Lstat は symlink 自身。ccark #10534 の頼み。
+  - Known が false = 測れない (unix でない OS)。番号の 0 は root ∴ 番号の前に 必ず Known を見る。
+  - mock: 置くまで Known = false。`SetOwner(path, owner)` で file と dir に (symlink は辿る)、`SetLinkOwner(path, owner)` で symlink 自身に置く。root の持ち物は `FileOwner{Known: true}`。書き込みで動かず Rename に付き 作り直した path では Known = false に戻る。
+- go: SysInfo に `UserNameOf(uid int) (name string, ok bool, err error)` と `GroupNameOf(gid int) (name string, ok bool, err error)` を足した。user・group の番号の名前を引く。ccark #10534 の頼み。
+  - 在る = ok が true / その番号は 無い = ok が false で err が nil / 引けない = err が在る。番号の誤りは fs.ErrInvalid。自分の名前は `UserNameOf(Uid())`。
+  - unix でない OS では 誤り。cgo 無しの linux は /etc/passwd・/etc/group だけを見る。
+  - mock: `SysInfoValues` の `UserNames`・`GroupNames` (番号 → 名前)。表に無い番号は 無い。渡さなければ 誤り。
+- 利用する側がやる事: outside.SysInfo を自前で実装している型は UserNameOf・GroupNameOf を足す (埋め込んだ型と outside の mock は 不要)。FileInfo を 丸ごと比べる test は Owner が違いうる。
+
+## docs/v0.20.0 (2026-12-24)
+
+- docs: `os/user` の受け先を go の `SysInfo` (`UserNameOf`・`GroupNameOf`) に、`syscall.Stat_t` の持ち主・識別・作成時刻の受け先を go の `FileInfo` (`Owner`・`ID`・`BirthTime`) に決めた (app-rules.md §2)。
+- 利用する側がやる事: `./scripts/sync-outside.sh docs docs/v0.20.0` で写しを替える。口は go/v0.35.0 から在る。

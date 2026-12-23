@@ -96,9 +96,19 @@ type FileInfo struct {
 	// 零の時刻 (IsZero) は 測れない: darwin の外の OS と 作成時刻を持たない file system。古いとも新しいとも言わない (ModTime で埋めない)。
 	// darwin は 更新時刻を 作成時刻より前へ直されると (touch -t・tar の展開・os.Chtimes) 作成時刻も そこまで下げ 戻さない。
 	BirthTime time.Time
+	// Owner は 持ち主の user と group の番号。Stat は 辿った先、Lstat は symlink 自身の持ち主。書き込みと Rename で 動かない。
+	Owner FileOwner
 	// ID は 実体の識別 (同じ device の同じ inode なら 同じ値)。symlink・相対 path・hard link を経ても 同じ実体なら 等しい。
 	// 別の FS (別の根) の FileInfo とも比べられる。Lstat が見た symlink は symlink 自身の識別。零は 識別を持たない OS (判定不能)。
 	ID FileID
+}
+
+// FileOwner は 持ち主の番号。Known が false なら 測れない (持ち主の番号を持たない OS = unix でない)。
+// UID・GID の 0 は root と その group ∴ 番号を見る前に 必ず Known を見る (測れない を root の持ち物と読まない)。
+// 名前は SysInfo の UserNameOf・GroupNameOf で引く。
+type FileOwner struct {
+	UID, GID int
+	Known    bool
 }
 
 // FileID は 実体の識別 (device と inode)。比べられる値。零の値は 識別が無い = 同じかを決められない。
@@ -195,6 +205,12 @@ type SysInfo interface {
 	PidAlive(pid int) (alive bool, err error)
 	// Uid は この process を動かしている user の番号 (os.Getuid = 実 uid) を返す。0 は root。uid を持たない OS (windows) では -1。
 	Uid() int
+	// UserNameOf は user の番号 uid の名前を返す (自分の名前 = UserNameOf(Uid()))。3 つを分けて返す:
+	// 名前が在る = ok が true / その番号の user は 無い = ok が false で err が nil / 引けない = err が在る。
+	// 負か 32 bit を越える番号は fs.ErrInvalid。番号で user を引けない OS (unix でない) では 誤り。cgo 無しの linux は /etc/passwd だけを見る。
+	UserNameOf(uid int) (name string, ok bool, err error)
+	// GroupNameOf は group の番号 gid の名前を返す。分け方は UserNameOf と同じ (cgo 無しの linux は /etc/group だけを見る)。
+	GroupNameOf(gid int) (name string, ok bool, err error)
 	// IsTTY は 標準入力が 端末か (端末の属性を読める = isatty) を返す。/dev/null と pipe は false。
 	IsTTY() bool
 	// IsStdoutTTY・IsStderrTTY は 標準出力・標準誤りが 端末かを IsTTY と同じ見方で返す。
