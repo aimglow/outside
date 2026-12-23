@@ -302,6 +302,14 @@ func (f limitFS) WriteFile(p string, data []byte) error {
 	return f.inner.WriteFile(c, data)
 }
 
+func (f limitFS) WriteFileSync(p string, data []byte) error {
+	c, err := f.check(p)
+	if err != nil {
+		return err
+	}
+	return f.inner.WriteFileSync(c, data)
+}
+
 func (f limitFS) CreateExclusive(p string, data []byte) (bool, error) {
 	c, err := f.check(p)
 	if err != nil {
@@ -402,6 +410,19 @@ func (f limitFS) Rename(from, to string) error {
 		return err
 	}
 	return f.inner.Rename(cf, ct)
+}
+
+// Link は from と to の両方が 宣言した根の下に在る事を確かめる。
+func (f limitFS) Link(from, to string) error {
+	cf, err := f.check(from)
+	if err != nil {
+		return err
+	}
+	ct, err := f.check(to)
+	if err != nil {
+		return err
+	}
+	return f.inner.Link(cf, ct)
 }
 
 func (f limitFS) RemoveAll(p string) error {

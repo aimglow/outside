@@ -7,6 +7,8 @@ import (
 	"path"
 	"slices"
 	"strings"
+
+	"github.com/aimglow/outside/go/internal/rule"
 )
 
 // EvalSymlinks は SysInfoValues の Links と MissingPaths で解く (disk を見ない)。誤りの組は real と同じ。
@@ -47,7 +49,7 @@ func (s *SysInfo) evalSymlinks(p string) (string, error) {
 		if !ok {
 			continue
 		}
-		if hops++; hops > maxLinkHops {
+		if hops++; hops > rule.MaxLinkHops {
 			return "", errors.New("symlink の辿りが上限を超えた (循環)")
 		}
 		cur = path.Dir(cur)

@@ -539,3 +539,15 @@ exit = 0 違反なし / 1 違反あり / 3 読めない (判定不能)。
 
 - docs: `os/user` の受け先を go の `SysInfo` (`UserNameOf`・`GroupNameOf`) に、`syscall.Stat_t` の持ち主・識別・作成時刻の受け先を go の `FileInfo` (`Owner`・`ID`・`BirthTime`) に決めた (app-rules.md §2)。
 - 利用する側がやる事: `./scripts/sync-outside.sh docs docs/v0.20.0` で写しを替える。口は go/v0.35.0 から在る。
+
+## go/v0.36.0 (2026-12-24)
+
+- go: FS に `WriteFileSync(path string, data []byte) error` を足した。WriteFile と同じ動きの後 file の中身と path を引くのに通る dir (親の dir から根まで。symlink の先も) を fsync してから nil を返す。yaoyorozu#483 の頼み。
+  - 途中で落ちれば 欠けうるのは WriteFile と同じ。欠けを見せない書き方 = 一時の名前へ WriteFileSync → Link → 一時の名前を Remove。
+- go: FS に `Link(from, to string) error` を足した。from と同じ実体を指す hard link を to に作り to を引くのに通る dir を fsync してから nil を返す。yaoyorozu#483 の頼み。
+  - to に何かが在る (先の無い symlink も) = 何も変えずに fs.ErrExist / from か to の親の dir が無い = fs.ErrNotExist / from が dir・symlink = その他の誤り。同時に呼んだうち 作れるのは 1 つだけ。
+  - from の中身は fsync しない。fs.ErrExist は 相手が fsync を終えた事を言わない。fsync の失敗の後は to が出来ている事がある。
+- どちらも unix でない OS では 何も書かずに errors.ErrUnsupported。dir の深さだけ fsync する ∴ 何度も呼ぶ所には向かない。
+- mock: Link は 実体を共有する (中身・権限・時刻・持ち主・ID)。WriteFileSync は WriteFile と同じで 記録の名前が WriteFileSync。SetID は 識別だけを替え 中身を共有しない (今のまま)。
+- mock: symlink の target の `..` は 途中の symlink を解いた後の親へ戻る (real と同じ)。
+- 利用する側がやる事: outside.FS を自前で実装している型は WriteFileSync・Link を足す (埋め込んだ型と outside の mock は 不要)。

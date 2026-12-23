@@ -285,6 +285,27 @@ cases:
     expect: >
       無い path は true で 中身と FS の権限を持つ。在る物は false・誤り無しで 中身が変わらない (symlink の先を作らない)。親が file・根の外は false と誤り。消した後は true。同時の 16 のうち true は 1 つ。
 
+  - id: TC-OUT-FS-LINK
+    requirement: REQ-OUT-CONTRACT
+    behavior: Link は 同じ実体を指す 2 つ目の名前を作り 既に在る・無い・作れない を分けて返す。
+    input: >
+      real と mock に同じ組 = 作った後に どちらの名前からも 書く・足す・上書きする / 同じ実体への Rename / dir ごとの Rename / 片方を消す・消して作り直す / symlink の dir 越しの to /
+      to に file・dir・symlink・先の無い symlink・dir を指す symlink・from 自身・根 が在る / from が無い (to が在る時も) / to の親が無い・親が file / from が dir・根・symlink・先の無い symlink / 根の外 /
+      8 の goroutine が 別々の from から 同じ to へ同時に呼ぶ / RunTool の fs_roots の外 (from と to)。mock だけ = 記録・SetOwner。
+    expect: >
+      作った名前は ID・Mode・ModTime・中身が同じで どちらから書いても 両方に見え 片方を消しても残る。作り直した名前は 別の実体。同じ実体への Rename の後は 両方在る。
+      在る to は fs.ErrExist、from か 親が無ければ fs.ErrNotExist、他は その他の誤りで どれも 何も変わらない。同時の 8 のうち nil は 1 つで 残りは fs.ErrExist、中身は 作れた物の全文。
+
+  - id: TC-OUT-FS-WRITESYNC
+    requirement: REQ-OUT-CONTRACT
+    behavior: WriteFileSync は WriteFile と同じ動きをし、WriteFileSync と Link は 要る物を全部 fsync してから nil を返す。
+    input: >
+      real と mock に同じ組 = 無い親の dir・在る file・symlink・先の無い symlink・.. を含む symlink (symlink を通った後の .. も)・根・dir・親が file・根の外。
+      real (unix) だけ = fsync の呼び出しを記録に差し替える。新しい dir の中・根の直下・途中の symlink・先の無い symlink へ書く / Link / WriteFile / 在る to への Link。file・親の dir・根の fsync を 1 つずつ失敗させる。
+    expect: >
+      中身・権限は WriteFile と同じ。最初に file、後に path を引くのに通る dir の全て (symlink の先と symlink を持つ dir も) を fsync する。WriteFile と 断られた Link は fsync しない。
+      fsync の失敗は どの段でも その誤りが返り Link の to は残る。
+
   - id: TC-OUT-SESSION-DETACH
     requirement: REQ-OUT-CONTRACT
     behavior: Detach の後 この process の標準出力・標準誤りは out の file の末尾へ行き 標準入力は EOF、SIGHUP で終わらない。mock は 記録し file を作る。

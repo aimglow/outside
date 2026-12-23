@@ -218,6 +218,27 @@ func (f realFS) WriteFile(p string, data []byte) error {
 		return err
 	}
 	defer r.Close()
+	return f.writeFile(r, c, data, nil)
+}
+
+// WriteFileSync は 書いて fsync した後 path を引くのに通る dir を fsync する。
+func (f realFS) WriteFileSync(p string, data []byte) error {
+	r, c, err := f.open(p)
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	if !canSyncDir {
+		return &fs.PathError{Op: "writesync", Path: c, Err: errors.ErrUnsupported}
+	}
+	if err := f.writeFile(r, c, data, syncFile); err != nil {
+		return err
+	}
+	return syncDirs(r, c, true)
+}
+
+// writeFile は c に data を書き 閉じる前に flush を呼ぶ (nil なら 呼ばない)。
+func (f realFS) writeFile(r *os.Root, c string, data []byte, flush func(*os.File) error) error {
 	if err := f.mkdirAll(r, path.Dir(c)); err != nil {
 		return err
 	}
@@ -228,6 +249,12 @@ func (f realFS) WriteFile(p string, data []byte) error {
 	if _, err := file.Write(data); err != nil {
 		file.Close()
 		return err
+	}
+	if flush != nil {
+		if err := flush(file); err != nil {
+			file.Close()
+			return err
+		}
 	}
 	return file.Close()
 }
@@ -521,6 +548,41 @@ func (f realFS) Rename(from, to string) error {
 		return renameErr(cf, ct, errors.New("移し先に dir が在る"))
 	}
 	return r.Rename(cf, ct)
+}
+
+// Link は os.Root.Link (在る to には EEXIST) の後 to を引くのに通る dir を fsync する。
+func (f realFS) Link(from, to string) error {
+	r, cf, err := f.open(from)
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	ct, err := rule.CleanRel(to)
+	if err != nil {
+		return err
+	}
+	if !canSyncDir {
+		return linkErr(cf, ct, errors.ErrUnsupported)
+	}
+	src, err := r.Lstat(cf)
+	if err != nil {
+		return err
+	}
+	if !src.Mode().IsRegular() {
+		return linkErr(cf, ct, errors.New("from が 普通の file でない"))
+	}
+	if ct == "." {
+		return linkErr(cf, ct, fs.ErrExist) // 根は いつも在る。
+	}
+	if err := r.Link(cf, ct); err != nil {
+		return err
+	}
+	return syncDirs(r, ct, false)
+}
+
+// linkErr は Link が 自分で止めた誤り (mock と同じ形)。
+func linkErr(from, to string, err error) error {
+	return &fs.PathError{Op: "link", Path: from + " -> " + to, Err: err}
 }
 
 // renameErr は Rename が 自分で止めた誤り (mock と同じ形)。

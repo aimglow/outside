@@ -128,6 +128,11 @@ type FS interface {
 	ReadFile(path string) ([]byte, error)
 	// WriteFile は 親の dir が無ければ作って書く。
 	WriteFile(path string, data []byte) error
+	// WriteFileSync は WriteFile と同じ動きの後 file の中身と path を引くのに通る dir (親の dir から根まで。symlink の先も) を
+	// disk に書き終えて (fsync) から nil を返す = nil の後は 電源が落ちても path から data が読める。
+	// 中身の置き換えは WriteFile と同じく途中が見え 途中で落ちれば 欠けうる (欠けを見せない書き方 = 一時の名前へ WriteFileSync してから Link)。
+	// 誤りの時は 書けていても 残るとは言えない。dir を fsync できない OS (unix の外) では 何も書かずに errors.ErrUnsupported。
+	WriteFileSync(path string, data []byte) error
 	// ReadDir は 名前の順で返す。
 	ReadDir(path string) ([]DirEntry, error)
 	Stat(path string) (FileInfo, error)
@@ -162,8 +167,16 @@ type FS interface {
 	// Lstat は symlink を辿らずに見る。symlink は FileInfo.IsSymlink で名乗る。
 	Lstat(path string) (FileInfo, error)
 	// Rename は from を to へ移す (両方とも 根の中)。to の親の dir は 在る事。
-	// to に file が在れば 置き換える。to が dir なら 誤り。根は 移せない。
+	// to に file が在れば 置き換える。to が dir なら 誤り。根は 移せない。from と to が 同じ実体の hard link なら 何もしない (両方とも残る)。
 	Rename(from, to string) error
+	// Link は from (普通の file) と同じ実体を指す hard link を to に作り to を引くのに通る dir (親の dir から根まで) を disk に書き終えてから nil を返す。
+	// 中身・権限・FileInfo.ID を共有し 片方を消しても もう片方は残る。同時に呼んだ process のうち 作れるのは 1 つだけ。
+	// to に何か (file・dir・symlink (先が無くても)・根) が在る = 何も変えずに fs.ErrExist / from が無い・to の親の dir が無い = fs.ErrNotExist (親を作らない) /
+	// from が dir・symlink・普通の file でない物、別の file system へ = その他の誤り。from が無ければ to に何が在っても fs.ErrNotExist。
+	// from の中身は書き終えない (先に WriteFileSync で書く)。fs.ErrExist は 相手が dir を書き終えた事を言わない。
+	// fs.ErrExist・fs.ErrNotExist の他の誤りの後は to が出来ている事がある (作った後の fsync の失敗。消さない)。
+	// dir を fsync できない OS (unix の外) では 何も作らずに errors.ErrUnsupported。
+	Link(from, to string) error
 	// RemoveAll は path を 中身ごと消す。無い path は 誤りでない。根は 消せない (誤り)。
 	RemoveAll(path string) error
 	// Symlink は 根の中の link に target を指す symlink を作る。target は 文字列のまま記録する

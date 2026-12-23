@@ -150,7 +150,7 @@ ports:
       mock: 渡した表だけを返す。表に無い名前は 無い と返す。Names は 表の名前。Set・Unset は その表を書き換える (機体の環境変数は 読まず 変えない)。名前と値の誤りは real と同じ。
     - name: FS
       does: 宣言した根の下の file を読む・書く・一覧する。
-      methods: [ReadFile, WriteFile, ReadDir, Stat, Remove, Open, AppendFile, CreateExclusive, OverwriteAt, TryLock, MkdirAll, Lstat, Rename, RemoveAll, Symlink, Readlink]
+      methods: [ReadFile, WriteFile, WriteFileSync, ReadDir, Stat, Remove, Open, AppendFile, CreateExclusive, OverwriteAt, TryLock, MkdirAll, Lstat, Rename, Link, RemoveAll, Symlink, Readlink]
       rule: >
         根の外の path は 誤り (Rename は 両方の path)。IOFS(FS) は io/fs.FS として読ませる (io/fs を受ける値の関数へ渡す)。
         Open は 読むだけの io.ReadCloser (stream で読む)。AppendFile は 無ければ作り 末尾に足す。Lstat は symlink を辿らず FileInfo.IsSymlink で名乗る。
@@ -167,6 +167,13 @@ ports:
         unlock は 1 回だけ効く (2 度目からは 何もしない)。file は消さない。呼び手が unlock を捨てても 印は外れない (process が終わるまで残る)。process が終われば (SIGKILL でも) OS が外す。Exec で置き換えた時も外れる。Proc の起こす子は 印を継がない。
         印の付いた file を 消す・Rename で置き換えると 次の TryLock は 新しい実体に付き 排他が壊れる ∴ lock の file は 消さず 置き換えない (握っている者が 中身を書くのは WriteFile でよい = 実体が同じ)。
         待つ口は持たない (待ちの周回と上限は 呼び手が Clock で決める)。共有の印 (複数の読み手) も持たない。flock を持たない OS (darwin・linux・BSD の外) では 誤り。
+        WriteFileSync(path, data) は WriteFile と同じ動きの後 file の中身と path を引くのに通る dir (親の dir から根まで。symlink を通れば その先の dir も) を fsync してから nil を返す = nil の後は 電源が落ちても path から data が読める。
+        置き換えの途中は WriteFile と同じく見え 途中で落ちれば 欠けうる。欠けを見せない書き方 = 一時の名前へ WriteFileSync → Link → 一時の名前を Remove。
+        Link(from, to) は from (普通の file) と同じ実体を指す hard link を to に作り to を引くのに通る dir を fsync してから nil を返す。中身・権限・FileInfo.ID を共有し 片方を消しても もう片方は残る。同時に呼んだ process のうち 作れるのは 1 つだけ。
+        to に何か (file・dir・symlink。先の無い symlink も・根) が在る = 何も変えずに fs.ErrExist / from が無い・to の親の dir が無い = fs.ErrNotExist (親を作らない。from が無ければ to に何が在っても こちら) / from が dir・symlink・普通の file でない物 と 別の file system へ = その他の誤り。
+        Link は from の中身を fsync しない (先に WriteFileSync で書く)。fs.ErrExist は 相手が fsync を終えた事を言わない。作った後の fsync の失敗は 誤りで返し to を消さない (消す事も失敗しうる ∴ 呼び手が Lstat の ID で見る)。
+        dir を fsync できない OS (unix の外) では WriteFileSync と Link は 何も書かずに errors.ErrUnsupported (書いたが残るか分からない を nil で返さない)。
+        from と to が 同じ実体の hard link の Rename は 何もしない (両方とも残る。OS の決め)。
         RemoveAll は 根そのものを消さない (誤り)。無い path の RemoveAll は 誤りでない。
         Symlink(target, link) は 根の中の link に target (文字列のまま) を指す symlink を作る。link に symlink が在れば 貼り替える (一時の名前で作ってから付け替える = 途中で link が無い時を作らない)。
         link が file か dir なら 誤り。link の親の dir が無ければ 誤り。根の外を指す target も 作るだけなら誤りにしない (辿る時に 根の外は誤り)。

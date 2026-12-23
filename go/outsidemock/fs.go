@@ -23,9 +23,9 @@ import (
 type Tree map[string]string
 
 // FS は memory の上の木。disk を触らない。symlink の節 (Symlink で作る) を持つ。
-// 辿る操作 (ReadFile・WriteFile・AppendFile・OverwriteAt・TryLock・ReadDir・Stat・Open・MkdirAll) は 根の中に解ける target だけを辿る
+// 辿る操作 (ReadFile・WriteFile・WriteFileSync・AppendFile・OverwriteAt・TryLock・ReadDir・Stat・Open・MkdirAll) は 根の中に解ける target だけを辿る
 // (相対の target は link の dir からの相対。絶対 path と 根の外へ出る target は ErrOutsideRoot。循環は 上限で誤り)。
-// Lstat・Remove・RemoveAll・Rename・Readlink は 最後の名前の symlink を辿らず link 自身を扱う (途中の dir の symlink は辿る)。
+// Lstat・Remove・RemoveAll・Rename・Link・Readlink は 最後の名前の symlink を辿らず link 自身を扱う (途中の dir の symlink は辿る)。
 // 新しく作る file と dir の権限は 作り方で決まる (NewFS = file 0644・dir 0755、NewPrivateFS = file 0600・dir 0700)。
 // file と dir ごとに権限を記録し Stat・Lstat の Mode で返す。既に在る file を書いても 権限は変えない。
 type FS struct {
@@ -37,24 +37,51 @@ type FS struct {
 
 // fsState は memory の木。PrivateView・DefaultView で 同じ木を 違う権限の FS から触れる。
 type fsState struct {
-	mu    sync.Mutex
-	files map[string][]byte
-	dirs  map[string]bool
-	links map[string]string
-	// perms は file と dir の権限 (symlink は持たない)。
-	perms map[string]fs.FileMode
-	// mtimes は file の最終更新時刻 (dir と symlink は持たない)。clock が在れば 書いた時に その今、無ければ 零の時刻。
-	mtimes map[string]time.Time
-	clock  outside.Clock
-	// births は SetBirthTime・SetLinkBirthTime で置いた 作成時刻 (file・dir・symlink の path ごと。置いていなければ 零の時刻)。
-	births map[string]time.Time
-	// owners は SetOwner・SetLinkOwner で置いた 持ち主 (置いていなければ Known = false)。
-	owners map[string]outside.FileOwner
-	// ids は file・dir・symlink の識別 (作った時に 新しい値。書き直し・Rename は保つ)。
-	ids map[string]outside.FileID
+	mu sync.Mutex
+	// nodes は 整えた path → 実体。hard link の path は 同じ実体を指す (dir は 1 つの path だけが指す)。
+	nodes map[string]*node
+	clock outside.Clock
 	// locks は 握られている実体 (TryLock)。lockErrs は SetLockErr で決めた 解いた path → 誤り。
 	locks    map[outside.FileID]bool
 	lockErrs map[string]error
+}
+
+type nodeKind int
+
+const (
+	kindFile nodeKind = iota
+	kindDir
+	kindLink
+)
+
+// node は 1 つの実体 (file・dir・symlink)。Rename は path だけを付け替え 実体は変えない。
+type node struct {
+	kind nodeKind
+	// data は file の中身。target は symlink の指す先 (文字列のまま)。
+	data   []byte
+	target string
+	// perm は file と dir の権限 (symlink は 0)。
+	perm fs.FileMode
+	// mtime は file の最終更新時刻 (dir と symlink は 零の時刻)。clock が在れば 書いた時に その今、無ければ 零の時刻。
+	mtime time.Time
+	// birth は SetBirthTime・SetLinkBirthTime で、owner は SetOwner・SetLinkOwner で置いた値 (置いていなければ 零の時刻 と Known = false)。
+	birth time.Time
+	owner outside.FileOwner
+	id    outside.FileID
+}
+
+// info は name という名前で見た n の FileInfo。
+func (n *node) info(name string) outside.FileInfo {
+	return outside.FileInfo{
+		Name: name, Size: int64(len(n.data)), IsDir: n.kind == kindDir, IsSymlink: n.kind == kindLink,
+		Mode: n.perm, ModTime: n.mtime, BirthTime: n.birth, Owner: n.owner, ID: n.id,
+	}
+}
+
+// is は path r に kind の実体が在るかを返す。
+func (st *fsState) is(r string, kind nodeKind) bool {
+	n := st.nodes[r]
+	return n != nil && n.kind == kind
 }
 
 // mockDev は mock の識別の device。inode は 全ての mock の FS で 通しで配る
@@ -63,14 +90,12 @@ const mockDev = 1
 
 var mockIno atomic.Uint64
 
-// fresh は r に 新しい識別を配り 前に同じ path に在った物の作成時刻と持ち主を忘れる (作った時だけ呼ぶ)。
-func (f *FS) fresh(r string) {
-	delete(f.st.births, r)
-	delete(f.st.owners, r)
-	f.st.ids[r] = outside.FileID{Dev: mockDev, Ino: mockIno.Add(1)}
+// newNode は 新しい識別を持つ実体を作る。
+func newNode(kind nodeKind, perm fs.FileMode) *node {
+	return &node{kind: kind, perm: perm, id: outside.FileID{Dev: mockDev, Ino: mockIno.Add(1)}}
 }
 
-// SetID は file p の識別を id にする (test が hard link を宣言する。中身は共有しない。symlink は辿る)。file でなければ 誤り。
+// SetID は file p の識別を id にする (識別だけを替える。中身は共有しない = 中身も共有する hard link は Link で作る。symlink は辿る)。file でなければ 誤り。
 func (f *FS) SetID(p string, id outside.FileID) error {
 	c, err := rule.CleanRel(p)
 	if err != nil {
@@ -82,10 +107,10 @@ func (f *FS) SetID(p string, id outside.FileID) error {
 	if err != nil {
 		return err
 	}
-	if _, ok := f.st.files[r]; !ok {
+	if !f.st.is(r, kindFile) {
 		return pathErr("setid", c, errors.New("file でない"))
 	}
-	f.st.ids[r] = id
+	f.st.nodes[r].id = id
 	return nil
 }
 
@@ -109,39 +134,39 @@ func (f *FS) SetModTime(p string, t time.Time) error {
 	if err != nil {
 		return err
 	}
-	if _, ok := f.st.files[r]; !ok {
+	if !f.st.is(r, kindFile) {
 		return pathErr("chtimes", c, errors.New("file でない"))
 	}
-	f.st.mtimes[r] = t
+	f.st.nodes[r].mtime = t
 	return nil
 }
 
 // SetBirthTime は file か dir の p の BirthTime を t にする (test が 古い dir を宣言する。symlink は辿る。零の時刻で 測れない に戻す)。
 // 置いた値は 書き込み・SetModTime・WithClock の clock で動かず、Rename に付いて動き、消して作り直すと 零に戻る。無い path は fs.ErrNotExist。
 func (f *FS) SetBirthTime(p string, t time.Time) error {
-	return f.declare("setbirthtime", p, false, func(r string) { f.st.births[r] = t })
+	return f.declare("setbirthtime", p, false, func(n *node) { n.birth = t })
 }
 
 // SetLinkBirthTime は symlink p 自身の BirthTime (Lstat が返す) を t にする。値の動き方は SetBirthTime と同じ。
 // 無い path は fs.ErrNotExist、symlink でなければ 誤り。
 func (f *FS) SetLinkBirthTime(p string, t time.Time) error {
-	return f.declare("setbirthtime", p, true, func(r string) { f.st.births[r] = t })
+	return f.declare("setbirthtime", p, true, func(n *node) { n.birth = t })
 }
 
 // SetOwner は file か dir の p の Owner を o にする (symlink は辿る。Known も 渡した儘 = root の持ち物は FileOwner{Known: true})。
 // 置いた値は 書き込みで動かず、Rename に付いて動き、消して作り直すと Known = false に戻る。無い path は fs.ErrNotExist。
 func (f *FS) SetOwner(p string, o outside.FileOwner) error {
-	return f.declare("setowner", p, false, func(r string) { f.st.owners[r] = o })
+	return f.declare("setowner", p, false, func(n *node) { n.owner = o })
 }
 
 // SetLinkOwner は symlink p 自身の Owner (Lstat が返す) を o にする。値の動き方は SetOwner と同じ。
 // 無い path は fs.ErrNotExist、symlink でなければ 誤り。
 func (f *FS) SetLinkOwner(p string, o outside.FileOwner) error {
-	return f.declare("setowner", p, true, func(r string) { f.st.owners[r] = o })
+	return f.declare("setowner", p, true, func(n *node) { n.owner = o })
 }
 
 // declare は p を解き 在る事を確かめて put を呼ぶ。link が true なら symlink 自身、false なら 辿った先の file か dir。
-func (f *FS) declare(op, p string, link bool, put func(r string)) error {
+func (f *FS) declare(op, p string, link bool, put func(n *node)) error {
 	c, err := rule.CleanRel(p)
 	if err != nil {
 		return err
@@ -152,47 +177,23 @@ func (f *FS) declare(op, p string, link bool, put func(r string)) error {
 	if err != nil {
 		return err
 	}
-	_, isFile := f.st.files[r]
-	_, isLink := f.st.links[r]
+	n := f.st.nodes[r]
 	switch {
-	case !isFile && !isLink && !f.st.dirs[r]:
+	case n == nil:
 		return pathErr(op, c, fs.ErrNotExist)
-	case link && !isLink:
+	case link && n.kind != kindLink:
 		return pathErr(op, c, errors.New("symlink ではない"))
 	}
-	put(r)
+	put(n)
 	return nil
 }
 
-// moveDeclared は rf とその下の作成時刻と持ち主を rt へ移す。rt に前に在った物の値は 残さない。
-func (f *FS) moveDeclared(rf, rt string) {
-	moveKeys(f.st.births, rf, rt)
-	moveKeys(f.st.owners, rf, rt)
-}
-
-func moveKeys[V any](m map[string]V, rf, rt string) {
-	moved := map[string]V{}
-	for name, v := range m {
-		switch {
-		case rule.Within(name, rf):
-			moved[rt+strings.TrimPrefix(name, rf)] = v
-			delete(m, name)
-		case rule.Within(name, rt):
-			delete(m, name)
-		}
+// touch は file n の ModTime を 今にする (clock が無ければ 零の時刻)。
+func (f *FS) touch(n *node) {
+	n.mtime = time.Time{}
+	if f.st.clock != nil {
+		n.mtime = f.st.clock.Now()
 	}
-	for name, v := range moved {
-		m[name] = v
-	}
-}
-
-// touch は file r の ModTime を 今にする (clock が無ければ 零の時刻)。
-func (f *FS) touch(r string) {
-	if f.st.clock == nil {
-		f.st.mtimes[r] = time.Time{}
-		return
-	}
-	f.st.mtimes[r] = f.st.clock.Now()
 }
 
 // NewFS は tree から FS を作る。作る file は 0644・dir は 0755 (tree で宣言した物も同じ)。
@@ -230,20 +231,11 @@ func (f *FS) DefaultView() *FS { return &FS{st: f.st, filePerm: 0o644, dirPerm: 
 
 func newFS(tree Tree, filePerm, dirPerm fs.FileMode) (*FS, error) {
 	st := &fsState{
-		files:  map[string][]byte{},
-		dirs:   map[string]bool{".": true},
-		links:  map[string]string{},
-		perms:  map[string]fs.FileMode{".": dirPerm},
-		mtimes: map[string]time.Time{},
-		births: map[string]time.Time{},
-		owners: map[string]outside.FileOwner{},
-		ids:    map[string]outside.FileID{},
-
+		nodes:    map[string]*node{".": newNode(kindDir, dirPerm)},
 		locks:    map[outside.FileID]bool{},
 		lockErrs: map[string]error{},
 	}
 	f := &FS{st: st, filePerm: filePerm, dirPerm: dirPerm}
-	f.fresh(".")
 	keys := make([]string, 0, len(tree))
 	for k := range tree {
 		keys = append(keys, k)
@@ -273,16 +265,13 @@ func newFS(tree Tree, filePerm, dirPerm fs.FileMode) (*FS, error) {
 // mkdirAll は p と その親を dir にする。途中が file なら 誤り。
 func (f *FS) mkdirAll(p string) error {
 	for d := p; d != "."; d = path.Dir(d) {
-		if _, isFile := f.st.files[d]; isFile {
+		switch n := f.st.nodes[d]; {
+		case n == nil:
+			f.st.nodes[d] = newNode(kindDir, f.dirPerm)
+		case n.kind == kindFile:
 			return pathErr("mkdir", d, errors.New("file が在る"))
-		}
-		if _, isLink := f.st.links[d]; isLink {
+		case n.kind == kindLink:
 			return pathErr("mkdir", d, errors.New("symlink が在る"))
-		}
-		if !f.st.dirs[d] {
-			f.st.dirs[d] = true
-			f.st.perms[d] = f.dirPerm
-			f.fresh(d)
 		}
 	}
 	return nil
@@ -290,16 +279,16 @@ func (f *FS) mkdirAll(p string) error {
 
 // put は p に file を置く。親の dir は 無ければ作る。
 func (f *FS) put(p string, data []byte) error {
-	if f.st.dirs[p] {
+	if f.st.is(p, kindDir) {
 		return pathErr("write", p, errors.New("dir が在る"))
 	}
 	if err := f.mkdirAll(path.Dir(p)); err != nil {
 		return err
 	}
-	f.st.files[p] = append([]byte(nil), data...)
-	f.st.perms[p] = f.filePerm
-	f.fresh(p)
-	f.touch(p)
+	n := newNode(kindFile, f.filePerm)
+	n.data = append([]byte(nil), data...)
+	f.touch(n)
+	f.st.nodes[p] = n
 	return nil
 }
 
@@ -307,42 +296,16 @@ func pathErr(op, p string, err error) error {
 	return &fs.PathError{Op: op, Path: p, Err: err}
 }
 
-// maxLinkHops は 1 つの path を解く間に辿る symlink の上限 (超えたら 循環とみなし 誤り)。
-const maxLinkHops = 40
-
 // resolve は 整えた相対 path c の symlink を 根の中で解いた path (symlink を含まない) を返す。
 // followLast が false なら 最後の名前は辿らない。無い名前は そのまま残す。
 func (f *FS) resolve(c string, followLast bool) (string, error) {
-	if c == "." {
-		return ".", nil
-	}
-	parts := strings.Split(c, "/")
-	cur := "."
-	hops := 0
-	for i := 0; i < len(parts); i++ {
-		next := path.Join(cur, parts[i])
-		target, isLink := f.st.links[next]
-		if !isLink || (i == len(parts)-1 && !followLast) {
-			cur = next
-			continue
+	r, _, err := rule.Resolve(c, followLast, func(p string) (string, bool, error) {
+		if !f.st.is(p, kindLink) {
+			return "", false, nil
 		}
-		hops++
-		if hops > maxLinkHops {
-			return "", pathErr("resolve", c, errors.New("symlink の辿りが上限を超えた (循環)"))
-		}
-		if strings.HasPrefix(target, "/") {
-			return "", fmt.Errorf("%w: symlink %s が 根の外 %s を指す", rule.ErrOutsideRoot, next, target)
-		}
-		resolved, err := rule.CleanRel(path.Join(cur, target))
-		if err != nil {
-			return "", fmt.Errorf("%w: symlink %s が 根の外 %s を指す", rule.ErrOutsideRoot, next, target)
-		}
-		// 解いた先から 残りの名前を 根から辿り直す (target の中の symlink も解く)。
-		parts = append(strings.Split(resolved, "/"), parts[i+1:]...)
-		cur = "."
-		i = -1
-	}
-	return cur, nil
+		return f.st.nodes[p].target, true, nil
+	})
+	return r, err
 }
 
 // lpath は 整えた c の 途中の symlink を解き 最後の名前は辿らない (link 自身を扱う操作の path)。
@@ -363,27 +326,27 @@ func (f *FS) write(op, c string, data []byte, appendMode bool) error {
 	if err != nil {
 		return err
 	}
-	if r == "." || f.st.dirs[r] {
+	if f.st.is(r, kindDir) {
 		return pathErr(op, c, errors.New("dir が在る"))
 	}
-	if !f.st.dirs[path.Dir(r)] {
+	if !f.st.is(path.Dir(r), kindDir) {
 		return pathErr(op, c, fs.ErrNotExist)
 	}
-	old, existed := f.st.files[r]
-	if existed && f.st.perms[r]&0o200 == 0 {
+	n := f.st.nodes[r]
+	if n != nil && n.perm&0o200 == 0 {
 		// 持ち主の書く bit が無い file は 書けない (real は OS が EACCES で止める)。
 		return pathErr(op, c, fs.ErrPermission)
 	}
+	if n == nil {
+		n = newNode(kindFile, f.filePerm)
+		f.st.nodes[r] = n
+	}
 	var out []byte
 	if appendMode {
-		out = append(out, old...)
+		out = append(out, n.data...)
 	}
-	f.st.files[r] = append(out, data...)
-	if !existed {
-		f.st.perms[r] = f.filePerm
-		f.fresh(r)
-	}
-	f.touch(r)
+	n.data = append(out, data...)
+	f.touch(n)
 	return nil
 }
 
@@ -399,10 +362,10 @@ func (f *FS) ReadFile(p string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if data, ok := f.st.files[r]; ok {
-		return append([]byte(nil), data...), nil
+	if f.st.is(r, kindFile) {
+		return append([]byte(nil), f.st.nodes[r].data...), nil
 	}
-	if f.st.dirs[r] {
+	if f.st.is(r, kindDir) {
 		return nil, pathErr("read", c, errors.New("dir は読めない"))
 	}
 	return nil, pathErr("read", c, fs.ErrNotExist)
@@ -410,6 +373,18 @@ func (f *FS) ReadFile(p string) ([]byte, error) {
 
 func (f *FS) WriteFile(p string, data []byte) error {
 	f.record("WriteFile", p)
+	c, err := rule.CleanRel(p)
+	if err != nil {
+		return err
+	}
+	f.st.mu.Lock()
+	defer f.st.mu.Unlock()
+	return f.write("write", c, data, false)
+}
+
+// WriteFileSync は WriteFile と同じ (memory の木に 書き終わりの待ちは無い)。記録の名前で WriteFile と見分ける。
+func (f *FS) WriteFileSync(p string, data []byte) error {
+	f.record("WriteFileSync", p)
 	c, err := rule.CleanRel(p)
 	if err != nil {
 		return err
@@ -431,27 +406,17 @@ func (f *FS) ReadDir(p string) ([]outside.DirEntry, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, ok := f.st.files[r]; ok {
+	if f.st.is(r, kindFile) {
 		return nil, pathErr("readdir", c, errors.New("dir ではない"))
 	}
-	if !f.st.dirs[r] {
+	if !f.st.is(r, kindDir) {
 		return nil, pathErr("readdir", c, fs.ErrNotExist)
 	}
 	out := []outside.DirEntry{}
-	for name := range f.st.files {
-		if path.Dir(name) == r {
-			out = append(out, outside.DirEntry{Name: path.Base(name)})
-		}
-	}
 	// symlink は 辿らずに 1 件 (IsDir = false。real の ReadDir と同じ)。
-	for name := range f.st.links {
-		if path.Dir(name) == r {
-			out = append(out, outside.DirEntry{Name: path.Base(name)})
-		}
-	}
-	for name := range f.st.dirs {
+	for name, n := range f.st.nodes {
 		if name != "." && path.Dir(name) == r {
-			out = append(out, outside.DirEntry{Name: path.Base(name), IsDir: true})
+			out = append(out, outside.DirEntry{Name: path.Base(name), IsDir: n.kind == kindDir})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
@@ -470,28 +435,15 @@ func (f *FS) Stat(p string) (outside.FileInfo, error) {
 	if err != nil {
 		return outside.FileInfo{}, err
 	}
-	if data, ok := f.st.files[r]; ok {
-		return outside.FileInfo{Name: path.Base(c), Size: int64(len(data)), Mode: f.st.perms[r], ModTime: f.st.mtimes[r], BirthTime: f.st.births[r], Owner: f.st.owners[r], ID: f.st.ids[r]}, nil
-	}
-	if f.st.dirs[r] {
-		return outside.FileInfo{Name: path.Base(c), IsDir: true, Mode: f.st.perms[r], BirthTime: f.st.births[r], Owner: f.st.owners[r], ID: f.st.ids[r]}, nil
+	if n := f.st.nodes[r]; n != nil {
+		return n.info(path.Base(c)), nil
 	}
 	return outside.FileInfo{}, pathErr("stat", c, fs.ErrNotExist)
 }
 
 // hasChild は dir r の直下に 何か在るかを返す。
 func (f *FS) hasChild(r string) bool {
-	for name := range f.st.files {
-		if path.Dir(name) == r {
-			return true
-		}
-	}
-	for name := range f.st.links {
-		if path.Dir(name) == r {
-			return true
-		}
-	}
-	for name := range f.st.dirs {
+	for name := range f.st.nodes {
 		if name != "." && path.Dir(name) == r {
 			return true
 		}
@@ -515,26 +467,17 @@ func (f *FS) Remove(p string) error {
 	if err != nil {
 		return err
 	}
-	if _, ok := f.st.links[r]; ok {
-		delete(f.st.links, r)
-		return nil
-	}
-	if _, ok := f.st.files[r]; ok {
-		delete(f.st.files, r)
-		delete(f.st.perms, r)
-		return nil
-	}
-	if !f.st.dirs[r] {
+	n := f.st.nodes[r]
+	if n == nil {
 		return pathErr("remove", c, fs.ErrNotExist)
 	}
 	if r == "." {
 		return pathErr("remove", c, errors.New("根は消せない"))
 	}
-	if f.hasChild(r) {
+	if n.kind == kindDir && f.hasChild(r) {
 		return pathErr("remove", c, errors.New("dir が空ではない"))
 	}
-	delete(f.st.dirs, r)
-	delete(f.st.perms, r)
+	delete(f.st.nodes, r)
 	return nil
 }
 
@@ -551,10 +494,10 @@ func (f *FS) Open(p string) (io.ReadCloser, error) {
 	if err != nil {
 		return nil, err
 	}
-	if data, ok := f.st.files[r]; ok {
-		return io.NopCloser(bytes.NewReader(append([]byte(nil), data...))), nil
+	if f.st.is(r, kindFile) {
+		return io.NopCloser(bytes.NewReader(append([]byte(nil), f.st.nodes[r].data...))), nil
 	}
-	if f.st.dirs[r] {
+	if f.st.is(r, kindDir) {
 		return nil, pathErr("open", c, errors.New("dir は読めない"))
 	}
 	return nil, pathErr("open", c, fs.ErrNotExist)
@@ -591,9 +534,7 @@ func (f *FS) CreateExclusive(p string, data []byte) (bool, error) {
 		return false, err
 	}
 	r := path.Join(parent, path.Base(c))
-	_, isFile := f.st.files[r]
-	_, isLink := f.st.links[r]
-	if isFile || isLink || f.st.dirs[r] {
+	if f.st.nodes[r] != nil {
 		return false, nil
 	}
 	if err := f.put(r, data); err != nil {
@@ -615,26 +556,23 @@ func (f *FS) OverwriteAt(p string, off int64, data []byte) error {
 	if err != nil {
 		return err
 	}
-	if f.st.dirs[r] {
-		return pathErr("overwrite", c, errors.New("普通の file でない"))
-	}
-	old, ok := f.st.files[r]
-	if !ok {
+	n := f.st.nodes[r]
+	switch {
+	case n == nil:
 		return pathErr("overwrite", c, fs.ErrNotExist)
-	}
-	if f.st.perms[r]&0o200 == 0 {
+	case n.kind != kindFile:
+		return pathErr("overwrite", c, errors.New("普通の file でない"))
+	case n.perm&0o200 == 0:
 		return pathErr("overwrite", c, fs.ErrPermission)
 	}
-	if err := rule.CheckOverwrite(int64(len(old)), off, len(data)); err != nil {
+	if err := rule.CheckOverwrite(int64(len(n.data)), off, len(data)); err != nil {
 		return pathErr("overwrite", c, err)
 	}
 	if len(data) == 0 {
 		return nil
 	}
-	out := append([]byte(nil), old...)
-	copy(out[off:], data)
-	f.st.files[r] = out
-	f.touch(r)
+	copy(n.data[off:], data)
+	f.touch(n)
 	return nil
 }
 
@@ -676,15 +614,15 @@ func (f *FS) TryLock(p string) (func(), bool, error) {
 	if err := f.st.lockErrs[r]; err != nil {
 		return nil, false, pathErr("lock", c, err)
 	}
-	if f.st.dirs[r] {
+	if f.st.is(r, kindDir) {
 		return nil, false, pathErr("lock", c, errors.New("普通の file でない"))
 	}
-	if _, ok := f.st.files[r]; !ok {
+	if f.st.nodes[r] == nil {
 		if err := f.write("lock", c, nil, false); err != nil {
 			return nil, false, err
 		}
 	}
-	id := f.st.ids[r]
+	id := f.st.nodes[r].id
 	if f.st.locks[id] {
 		return nil, false, nil
 	}
@@ -728,19 +666,13 @@ func (f *FS) Lstat(p string) (outside.FileInfo, error) {
 	if err != nil {
 		return outside.FileInfo{}, err
 	}
-	if _, ok := f.st.links[r]; ok {
-		return outside.FileInfo{Name: path.Base(c), IsSymlink: true, BirthTime: f.st.births[r], Owner: f.st.owners[r], ID: f.st.ids[r]}, nil
-	}
-	if data, ok := f.st.files[r]; ok {
-		return outside.FileInfo{Name: path.Base(c), Size: int64(len(data)), Mode: f.st.perms[r], ModTime: f.st.mtimes[r], BirthTime: f.st.births[r], Owner: f.st.owners[r], ID: f.st.ids[r]}, nil
-	}
-	if f.st.dirs[r] {
-		return outside.FileInfo{Name: path.Base(c), IsDir: true, Mode: f.st.perms[r], BirthTime: f.st.births[r], Owner: f.st.owners[r], ID: f.st.ids[r]}, nil
+	if n := f.st.nodes[r]; n != nil {
+		return n.info(path.Base(c)), nil
 	}
 	return outside.FileInfo{}, pathErr("lstat", c, fs.ErrNotExist)
 }
 
-func linkErr(from, to string, err error) error {
+func renameErr(from, to string, err error) error {
 	return &fs.PathError{Op: "rename", Path: from + " -> " + to, Err: err}
 }
 
@@ -756,7 +688,7 @@ func (f *FS) Rename(from, to string) error {
 		return err
 	}
 	if cf == "." || ct == "." {
-		return linkErr(cf, ct, errors.New("根は移せない"))
+		return renameErr(cf, ct, errors.New("根は移せない"))
 	}
 	f.st.mu.Lock()
 	defer f.st.mu.Unlock()
@@ -768,119 +700,87 @@ func (f *FS) Rename(from, to string) error {
 	if err != nil {
 		return err
 	}
-	data, isFile := f.st.files[rf]
-	target, isLink := f.st.links[rf]
-	if !isFile && !isLink && !f.st.dirs[rf] {
-		return linkErr(cf, ct, fs.ErrNotExist)
+	src, dst := f.st.nodes[rf], f.st.nodes[rt]
+	if src == nil {
+		return renameErr(cf, ct, fs.ErrNotExist)
 	}
-	if rf == rt {
-		return nil
+	if src == dst {
+		return nil // 同じ path か 同じ実体の hard link。何もしない (両方とも残る。real は OS がこう振る舞う)。
 	}
-	isDir := !isFile && !isLink
+	isDir := src.kind == kindDir
 	if isDir && rule.Within(rt, rf) {
-		return linkErr(cf, ct, errors.New("dir を 自分の下へは移せない"))
+		return renameErr(cf, ct, errors.New("dir を 自分の下へは移せない"))
 	}
 	parent := path.Dir(rt)
-	if _, ok := f.st.files[parent]; ok {
-		return linkErr(cf, ct, errors.New("移し先の親が dir ではない"))
+	if f.st.is(parent, kindFile) {
+		return renameErr(cf, ct, errors.New("移し先の親が dir ではない"))
 	}
-	if !f.st.dirs[parent] {
-		return linkErr(cf, ct, fs.ErrNotExist)
+	if !f.st.is(parent, kindDir) {
+		return renameErr(cf, ct, fs.ErrNotExist)
 	}
-	if f.st.dirs[rt] {
-		return linkErr(cf, ct, errors.New("移し先に dir が在る"))
+	if f.st.is(rt, kindDir) {
+		return renameErr(cf, ct, errors.New("移し先に dir が在る"))
 	}
-	_, dstFile := f.st.files[rt]
-	_, dstLink := f.st.links[rt]
-	switch {
-	case isFile:
-		f.moveDeclared(rf, rt)
-		delete(f.st.files, rf)
-		delete(f.st.links, rt)
-		f.st.files[rt] = data
-		f.st.perms[rt] = f.st.perms[rf]
-		delete(f.st.perms, rf)
-		f.st.mtimes[rt] = f.st.mtimes[rf]
-		delete(f.st.mtimes, rf)
-		f.st.ids[rt] = f.st.ids[rf]
-		delete(f.st.ids, rf)
-		return nil
-	case isLink:
-		f.moveDeclared(rf, rt)
-		delete(f.st.links, rf)
-		delete(f.st.files, rt)
-		delete(f.st.perms, rt)
-		f.st.links[rt] = target
-		f.st.ids[rt] = f.st.ids[rf]
-		delete(f.st.ids, rf)
-		return nil
+	if isDir && dst != nil {
+		return renameErr(cf, ct, errors.New("dir を file の上へは移せない"))
 	}
-	if dstFile || dstLink {
-		return linkErr(cf, ct, errors.New("dir を file の上へは移せない"))
-	}
-	f.moveDeclared(rf, rt)
-	moved := func(name string) string { return rt + strings.TrimPrefix(name, rf) }
-	files := map[string][]byte{}
-	for name, d := range f.st.files {
+	moved := map[string]*node{}
+	for name, n := range f.st.nodes {
 		if rule.Within(name, rf) {
-			files[moved(name)] = d
-			delete(f.st.files, name)
+			moved[rt+strings.TrimPrefix(name, rf)] = n
+			delete(f.st.nodes, name)
 		}
 	}
-	links := map[string]string{}
-	for name, tg := range f.st.links {
-		if rule.Within(name, rf) {
-			links[moved(name)] = tg
-			delete(f.st.links, name)
-		}
-	}
-	dirs := map[string]bool{}
-	for name := range f.st.dirs {
-		if rule.Within(name, rf) {
-			dirs[moved(name)] = true
-			delete(f.st.dirs, name)
-		}
-	}
-	mtimes := map[string]time.Time{}
-	for name, m := range f.st.mtimes {
-		if rule.Within(name, rf) {
-			mtimes[moved(name)] = m
-			delete(f.st.mtimes, name)
-		}
-	}
-	for name, m := range mtimes {
-		f.st.mtimes[name] = m
-	}
-	ids := map[string]outside.FileID{}
-	for name, id := range f.st.ids {
-		if rule.Within(name, rf) {
-			ids[moved(name)] = id
-			delete(f.st.ids, name)
-		}
-	}
-	for name, id := range ids {
-		f.st.ids[name] = id
-	}
-	perms := map[string]fs.FileMode{}
-	for name, m := range f.st.perms {
-		if rule.Within(name, rf) {
-			perms[moved(name)] = m
-			delete(f.st.perms, name)
-		}
-	}
-	for name, d := range files {
-		f.st.files[name] = d
-	}
-	for name, tg := range links {
-		f.st.links[name] = tg
-	}
-	for name := range dirs {
-		f.st.dirs[name] = true
-	}
-	for name, m := range perms {
-		f.st.perms[name] = m
+	for name, n := range moved {
+		f.st.nodes[name] = n
 	}
 	return nil
+}
+
+// Link は from の file と 同じ実体を指す hard link を to に置く (中身・権限・時刻・持ち主・識別を共有する)。誤りの組は real と同じ。
+func (f *FS) Link(from, to string) error {
+	f.record("Link", from, to)
+	cf, err := rule.CleanRel(from)
+	if err != nil {
+		return err
+	}
+	ct, err := rule.CleanRel(to)
+	if err != nil {
+		return err
+	}
+	f.st.mu.Lock()
+	defer f.st.mu.Unlock()
+	rf, err := f.lpath(cf)
+	if err != nil {
+		return err
+	}
+	src := f.st.nodes[rf]
+	if src == nil {
+		return linkErr(cf, ct, fs.ErrNotExist)
+	}
+	if src.kind != kindFile {
+		return linkErr(cf, ct, errors.New("from が 普通の file でない"))
+	}
+	rt, err := f.lpath(ct)
+	if err != nil {
+		return err
+	}
+	if f.st.nodes[rt] != nil {
+		return linkErr(cf, ct, fs.ErrExist)
+	}
+	parent := path.Dir(rt)
+	if f.st.is(parent, kindFile) {
+		return linkErr(cf, ct, errors.New("to の親が dir ではない"))
+	}
+	if !f.st.is(parent, kindDir) {
+		return linkErr(cf, ct, fs.ErrNotExist)
+	}
+	f.st.nodes[rt] = src
+	return nil
+}
+
+func linkErr(from, to string, err error) error {
+	return &fs.PathError{Op: "link", Path: from + " -> " + to, Err: err}
 }
 
 // RemoveAll は path を 中身ごと消す (最後の名前の symlink は 辿らず link 自身を消す)。無い path は 誤りでない。根は 誤り。
@@ -902,24 +802,9 @@ func (f *FS) RemoveAll(p string) error {
 	if r == "." {
 		return pathErr("removeall", c, errors.New("根は消せない"))
 	}
-	for name := range f.st.files {
+	for name := range f.st.nodes {
 		if rule.Within(name, r) {
-			delete(f.st.files, name)
-		}
-	}
-	for name := range f.st.links {
-		if rule.Within(name, r) {
-			delete(f.st.links, name)
-		}
-	}
-	for name := range f.st.dirs {
-		if rule.Within(name, r) {
-			delete(f.st.dirs, name)
-		}
-	}
-	for name := range f.st.perms {
-		if rule.Within(name, r) {
-			delete(f.st.perms, name)
+			delete(f.st.nodes, name)
 		}
 	}
 	return nil
@@ -945,21 +830,22 @@ func (f *FS) Symlink(target, link string) error {
 	if err != nil {
 		return err
 	}
-	if _, ok := f.st.files[r]; ok {
+	if f.st.is(r, kindFile) {
 		return pathErr("symlink", c, errors.New("link に file が在る"))
 	}
-	if f.st.dirs[r] {
+	if f.st.is(r, kindDir) {
 		return pathErr("symlink", c, errors.New("link に dir が在る"))
 	}
 	parent := path.Dir(r)
-	if _, ok := f.st.files[parent]; ok {
+	if f.st.is(parent, kindFile) {
 		return pathErr("symlink", c, errors.New("link の親が dir ではない"))
 	}
-	if !f.st.dirs[parent] {
+	if !f.st.is(parent, kindDir) {
 		return pathErr("symlink", c, fs.ErrNotExist)
 	}
-	f.st.links[r] = target
-	f.fresh(r)
+	n := newNode(kindLink, 0)
+	n.target = target
+	f.st.nodes[r] = n
 	return nil
 }
 
@@ -976,11 +862,12 @@ func (f *FS) Readlink(p string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if target, ok := f.st.links[r]; ok {
-		return target, nil
-	}
-	if _, ok := f.st.files[r]; ok || f.st.dirs[r] {
+	n := f.st.nodes[r]
+	switch {
+	case n == nil:
+		return "", pathErr("readlink", c, fs.ErrNotExist)
+	case n.kind != kindLink:
 		return "", pathErr("readlink", c, errors.New("symlink ではない"))
 	}
-	return "", pathErr("readlink", c, fs.ErrNotExist)
+	return n.target, nil
 }
