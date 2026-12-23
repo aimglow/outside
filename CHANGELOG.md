@@ -470,3 +470,12 @@ exit = 0 違反なし / 1 違反あり / 3 読めない (判定不能)。
 
 - docs: file の排他 (`syscall.Flock`) の受け先を go の `FS.TryLock` に、他の process の生死 (`syscall.Kill(pid, 0)`) の受け先を go の `SysInfo.PidAlive` に決めた (app-rules.md §2・non-deterministic.md §1)。FS の監視のイベントは 今までどおり adapters/fs-watcher。
 - 利用する側がやる事: `./scripts/sync-outside.sh docs docs/v0.17.0` で写しを替える。口は go/v0.31.0 から在る。
+
+## go/v0.32.0 (2026-12-23)
+
+- go: FileInfo に `BirthTime time.Time` を足した。file・dir の作成時刻 (dir の古さを測る口。ModTime は dir では 零の時刻)。ccark #10534 の頼み。
+  - 中への書き込み・中の出入り・Rename で動かない。Stat は 辿った先、Lstat は symlink 自身の作成時刻。消して作り直せば 新しい時刻。
+  - 零の時刻 (`IsZero`) = 測れない: darwin の外の OS (linux を含む) と 作成時刻を持たない file system (/dev の devfs 等)。ModTime では埋めない。
+  - darwin は 更新時刻を 作成時刻より前へ直されると (touch -t・tar の展開・os.Chtimes) 作成時刻も そこまで下げ 戻さない = 実の作成より古く出る事がある。
+  - mock: 置くまで 零の時刻 (WithClock でも埋めない)。`SetBirthTime(path, t)` で file と dir に (symlink は辿る)、`SetLinkBirthTime(path, t)` で symlink 自身に置く。値は 書き込み・SetModTime・clock で動かず Rename に付いて動き 作り直した path では 零に戻る。
+- 利用する側がやる事: 今の code は 直さなくてよい。FileInfo を 丸ごと比べる test (real と mock の突き合わせ等) は BirthTime が違いうる。FileInfo を field 名なしで組む code が在れば 直す。

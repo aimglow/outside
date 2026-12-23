@@ -87,6 +87,11 @@ type FileInfo struct {
 	// ModTime は file の最終更新時刻 (書けば その時の時刻)。dir と Lstat が見た symlink は 零の時刻
 	// (dir の時刻は 中の出入りで動くので 持たない)。Stat は 辿った先の file の時刻。
 	ModTime time.Time
+	// BirthTime は file・dir の作成時刻。中への書き込みと 中の出入りと Rename で 動かない (dir の古さは これで測る)。
+	// Stat は 辿った先、Lstat は symlink 自身の作成時刻。消して作り直せば 新しい時刻。
+	// 零の時刻 (IsZero) は 測れない: darwin の外の OS と 作成時刻を持たない file system。古いとも新しいとも言わない (ModTime で埋めない)。
+	// darwin は 更新時刻を 作成時刻より前へ直されると (touch -t・tar の展開・os.Chtimes) 作成時刻も そこまで下げ 戻さない。
+	BirthTime time.Time
 	// ID は 実体の識別 (同じ device の同じ inode なら 同じ値)。symlink・相対 path・hard link を経ても 同じ実体なら 等しい。
 	// 別の FS (別の根) の FileInfo とも比べられる。Lstat が見た symlink は symlink 自身の識別。零は 識別を持たない OS (判定不能)。
 	ID FileID

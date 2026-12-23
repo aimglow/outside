@@ -91,6 +91,19 @@ cases:
       mock は 書いた時の clock の今、Advance の後の AppendFile で 動いた今、SetModTime の値、Rename で保つ、clock 無しは 零の時刻。
       両方で dir と symlink の Lstat は 零の時刻、symlink の Stat は 先の file の時刻、IOFS の ModTime は Stat と同じ。
 
+  - id: TC-OUT-FS-BIRTHTIME
+    requirement: REQ-OUT-CONTRACT
+    behavior: >
+      FileInfo.BirthTime は file・dir・symlink の作成時刻。書き込み・dir の中の出入り・Rename で動かず 消して作り直すと変わる。Stat は 辿った先、Lstat は symlink 自身。
+      測れない時は 零の時刻 (ModTime で埋めない)。mock は SetBirthTime・SetLinkBirthTime で置き 置くまで 零の時刻。
+    input: >
+      real (darwin) = test が作った dir の WriteFile・MkdirAll・Symlink (前後の今で挟む) / os.Chtimes で更新時刻を 1 時間先へ / 中へ WriteFile・AppendFile・Remove / Rename (dir ごと) / RemoveAll の後の作り直し / os.Chtimes で 2001 年へ /
+      /dev の Stat (devfs) / 秒が 0・負の birthtime / real (darwin の外) = 書いた file と dir
+      mock = 置く前 / WithClock と Advance / SetBirthTime の後の 書き込み・SetModTime・MkdirAll / Rename (file・symlink・dir ごと・在る file の上へ) / Remove・RemoveAll の後の作り直しと 同じ path への dir の Rename / 同じ木の View / 無い path・symlink でない path
+    expect: >
+      real (darwin) は 前後の今の間で 更新時刻を先へ直しても 中の出入りでも Rename でも 同じ値、作り直しは 前より後、2001 年へ直すと 2001 年に下がる。devfs と 秒が 0・負 と darwin の外は 零の時刻。
+      mock は 置くまで 零、置いた値は 書き込み・SetModTime・clock で動かず Rename に付いて動く。作り直した path と 移した先に前に在った物の値は 残らない。無い path は fs.ErrNotExist、symlink でない path への SetLinkBirthTime は 誤り。
+
   - id: TC-OUT-FS-ID
     requirement: REQ-OUT-CONTRACT
     behavior: >
