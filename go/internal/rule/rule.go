@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"slices"
 	"strings"
 )
 
@@ -43,6 +44,19 @@ func EnvName(name string) error {
 		return errors.New("outside: 環境変数の名前が = か NUL を含む")
 	}
 	return nil
+}
+
+// EnvNames は 環境 (NAME=値 の並び) に在る名前を 重ねずに 名前の順で返す。
+// = の無い物と 名前として使えない物 (windows の =C: 等) は 載せない (Lookup で引けない)。
+func EnvNames(environ []string) []string {
+	names := make([]string, 0, len(environ))
+	for _, kv := range environ {
+		if name, _, ok := strings.Cut(kv, "="); ok && EnvName(name) == nil {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return slices.Compact(names)
 }
 
 // EnvValue は 環境変数の値を確かめる。NUL を含む値は 誤り (誤りの文に 値を載せない)。

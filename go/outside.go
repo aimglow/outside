@@ -62,6 +62,10 @@ type Ticker interface {
 type Env interface {
 	// Lookup は name の値を返す。無い名前は ok=false。
 	Lookup(name string) (value string, ok bool)
+	// Names は 今 在る環境変数の名前を 名前の順で返す (値は返さない。値は Lookup で引く)。返した slice を書き換えても 環境は変わらない。
+	// 名前を前もって知らない物を探す時 (前方一致で見つけて Cmd.Unset で外す・Lookup で値を引く) に使う。
+	// RunTool の Env は 宣言に在る名前のうち 今 在る物だけを返す。
+	Names() []string
 	// Set は この process の環境変数 name を value にする。以後の Lookup と 以後に起こす子 process に効く (process 全体に効く)。
 	// 名前が空・= か NUL を含む・値が NUL を含む時は 誤り (置かない)。
 	Set(name, value string) error
@@ -176,6 +180,10 @@ type SysInfo interface {
 	// Executable は この process の実行 file の path (os.Executable) を返す。引けなければ 誤り。
 	// この process 自身を子として起こす時は この path を Proc の宣言に渡す。
 	Executable() (string, error)
+	// EvalSymlinks は 絶対 path の 途中と末尾の symlink を全部解いた 実体の path を返す (中身は読まない)。FS と違い 根に依らず 絶対の symlink も解く。
+	// path の ../ は 前の symlink を解いた後の親へ戻る。大文字と小文字は 渡した儘 (実の名前へは直さない)。
+	// 無い path・先の無い symlink = fs.ErrNotExist / 絶対 path でない = fs.ErrInvalid / symlink の輪・読めない dir = その他の誤り。
+	EvalSymlinks(path string) (string, error)
 	// Pid は この process の番号を返す。
 	Pid() int
 	// Ppid は 親の process の番号を返す。
@@ -245,6 +253,11 @@ type Cmd struct {
 	// Run は 子が終わったら reader を待たずに戻る (読みかけの Read が 1 つ残る事はある。止まった書き手は 呼び手が pipe を CloseWithError で止める)。
 	// Exec・Start では 誤り。
 	StdinReader io.Reader
+	// InheritStdin が true なら Run の子は 親の標準入力を そのまま使う (親が端末なら 子から見ても端末)。Stdin・StdinReader と一緒は 誤り。
+	// 親と子は 同じ入力を取り合う = Run の間 親は 標準入力を読まない。
+	// 親の標準入力が端末の時に KillGroup か NewSession と一緒に渡すのは 誤り (子を起こさない): 端末の前景から外れた子は 読んだ所で止まり 終わらない。
+	// 端末でなければ (pipe・file・/dev/null) 一緒に使える。端末かで分ける時は SysInfo.IsTTY を先に見る。Exec・Start では 誤り。
+	InheritStdin bool
 	// KillGroup が true なら 子を 新しい process group で起こし ctx が終わった時 group 全体 (孫まで) へ SIGTERM、
 	// KillGrace の後に まだ居れば SIGKILL を送る。false なら 子だけを止める。
 	// process group を持たない OS (unix でない) では 誤り (黙って子だけを止めない)。
@@ -323,6 +336,13 @@ type Proc interface {
 	// SignalGroup は 番号 pgid の process group の全員へ sig を送る。誤りの分け方は Signal と同じ (pgid は 正の番号で渡す)。
 	// nil は 1 つ以上へ送れた事を言う。darwin は 終わったが待たれていない process だけの group に 権限が無い を返す。
 	SignalGroup(pgid int, sig os.Signal) error
+	// SetNice は 番号 pid の process の優先度を nice (-20 から 19。大きいほど他へ譲る。今の値への足し算ではない) にする。
+	// 誤りの分け方と番号の誤りは Signal と同じで、nice の範囲の外も fs.ErrInvalid。値を小さくする (優先を上げる) のは root でなければ 権限が無い。
+	// 後から起こす子は 値を継ぎ、既に居る子は 変わらない。linux の値は thread ごと = 最初の thread と その後に そこから起こす thread だけが変わる。
+	// setpriority を持たない OS (darwin・linux・BSD の外) では 誤り。RunTool の Proc は 変えず ErrUndeclaredProgram。
+	SetNice(pid, nice int) error
+	// SetNiceGroup は 番号 pgid の process group に今 居る process の優先度を nice にする。他は SetNice と同じ。
+	SetNiceGroup(pgid, nice int) error
 }
 
 // Session は この process を 端末から切り離す (端末の pane が消えても 仕事を続ける)。

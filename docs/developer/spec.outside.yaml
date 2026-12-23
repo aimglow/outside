@@ -243,6 +243,27 @@ cases:
       番号と signal の誤りは fs.ErrInvalid に当たり 居ない・権限が無い に当たらない。子は SIGTERM で終わる (10 秒で切る)。待ち終えた子と消えた group は os.ErrProcessDone。root の process は fs.ErrPermission。group は 子も孫も止まる。
       mock は 届いた分だけ Signals に順に残り 全ての呼び出しが Calls に残る。宣言しなければ 3 つの どれにも当たらない誤り。RunTool の Proc は ErrUndeclaredProgram で 中の Proc を呼ばない。
 
+  - id: TC-OUT-PROC-NICE
+    requirement: REQ-OUT-CONTRACT
+    behavior: SetNice は process 1 つ、SetNiceGroup は group の全員の優先度を決め 居ない・権限が無い・番号か nice の誤り を分けて返す。
+    input: >
+      real と mock に同じ組 = 番号が 1・0・負・32 bit を越える / nice が -21・20 (real の番号は test が起こした子だけ)。
+      real = 孫を持つ子を test の process の nice + 2 にする / その group を + 4 にする / + 1 へ小さくする (root でない時) / 待ち終えた子。値は ps で読む。
+      mock = WithNice・WithGroupNice の関数が nil・os.ErrProcessDone・fs.ErrPermission を返す / 宣言しない。RunTool の Proc。
+    expect: >
+      番号と nice の誤りは fs.ErrInvalid。子だけが + 2 で 孫と test の process は 変わらない。group は 子も孫も + 4。値を小さくするのは fs.ErrPermission。待ち終えた子は os.ErrProcessDone。
+      mock は 効いた分だけ Nices に残る。宣言しなければ どれにも当たらない誤り。RunTool の Proc は ErrUndeclaredProgram。
+
+  - id: TC-OUT-PROC-INHERITSTDIN
+    requirement: REQ-OUT-CONTRACT
+    behavior: InheritStdin の子は 親の標準入力を そのまま使い 親が端末なら 子から見ても端末。
+    input: >
+      real = Run を呼ぶ helper を 標準入力が pipe・/dev/null・疑似端末 (script(1)) の下で起こし その子に 標準入力の中身と 端末かを答えさせる。InheritStdin だけ・KillGroup と一緒・NewSession と一緒・渡さない (false)。
+      両方 = Stdin・StdinReader と一緒 / Exec・Start に渡す。mock = WithTerminalStdin の有無と KillGroup・NewSession。
+    expect: >
+      pipe の中身を子が読む (KillGroup・NewSession と一緒でも)。疑似端末の子は 端末と答え、KillGroup・NewSession と一緒は 起こさず誤り。false の子は 空で 端末でない。
+      Stdin・StdinReader と一緒と Exec・Start は 誤り。mock は Cmds に InheritStdin が残り 端末を宣言した時だけ 一緒の誤りになる。
+
   - id: TC-OUT-FS-CREATEEXCL
     requirement: REQ-OUT-CONTRACT
     behavior: CreateExclusive は path に何も無い時だけ file を作り 作った・既に在る・作れない を分けて返す。
@@ -282,12 +303,13 @@ cases:
     requirement: REQ-OUT-CONTRACT
     behavior: >
       Env.Set は 以後の Lookup と 以後に起こす子 process に効き Unset は外す (無い名前の Unset は 誤りでない)。名前が空・= か NUL を含む・値が NUL を含む Set は 誤り。
-      RunTool の Env は 宣言に無い名前の Set・Unset を ErrUndeclaredEnv で断る。
+      Names は 今 在る名前を 名前の順で 重ねずに返す (値は返さない)。RunTool の Env は 宣言に無い名前の Set・Unset を ErrUndeclaredEnv で断り Names に載せない。
     input: >
       real = test が自分で決めた名前 (t.Setenv で 終わりに戻る) / Set の後に getenv の helper を起こす / 使えない名前と値。
       mock = 表を渡した Env / 宣言 env = [A] の RunToolWith に mock の Env
     expect: >
-      real と mock で Set → Lookup が値・Unset → 無い・使えない名前と値は 誤りで 前の値のまま。real の子は Set の値を受ける。
+      real と mock で Set → Lookup が値・Unset → 無い・使えない名前と値は 誤りで 前の値のまま。Names は Set の後に載り Unset の後に消え どれも Lookup で引け 返した slice の書き換えは効かない。
+      = の無い物・使えない名前・重なりは Names に載らない。RunTool の Names は 宣言に在り 今 在る名前だけ。real の子は Set の値を受ける。
       mock は 機体の環境変数を変えない (os.LookupEnv で 変わっていない)。宣言に無い名前の Set・Unset は ErrUndeclaredEnv で mock の表は 変わらない。
 
   - id: TC-OUT-ENV-MOCK
@@ -312,6 +334,16 @@ cases:
     expect: >
       自分と 居る番号は true、居ない番号は false で 誤り無し、範囲の外の番号は 誤り。EPERM は 居る、ESRCH は 居ない、他は 誤り。
       mock: UnknownPids は 誤り、AlivePids が nil なら 自分の外は 誤り、空の slice なら 居ない。SetPidAlive の後は その値。
+
+  - id: TC-OUT-SYSINFO-EVALSYMLINKS
+    requirement: REQ-OUT-CONTRACT
+    behavior: EvalSymlinks は 絶対 path の 途中と末尾の symlink を全部解いた path を返す。
+    input: >
+      real と mock に同じ木 = 絶対の target の link・相対の target の link・link を指す link・途中の link・link の後の ../ / 無い path・先の無い link・輪の link・相対 path・空 (real は test が作った dir、mock は Links と MissingPaths)。
+      mock だけ = Links が nil / Links の key が相対・整っていない・途中に link を含む。
+    expect: >
+      どれも 実体の path で、link の後の ../ は 解いた先の親。無い path と 先の無い link は fs.ErrNotExist、輪は fs.ErrNotExist でない誤り、相対 path と空は fs.ErrInvalid。
+      mock は Links が nil か key の誤りなら fs.ErrNotExist でも fs.ErrInvalid でもない誤り、表に無い path は そのまま返る。
 
   - id: TC-OUT-SYSINFO-MOCK
     requirement: REQ-OUT-MOCK

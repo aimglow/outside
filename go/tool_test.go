@@ -250,6 +250,12 @@ func TestRunTool_TC_OUT_RUNTOOL_OK(t *testing.T) {
 				if err := s.Proc.SignalGroup(4242, syscall.SIGTERM); !errors.Is(err, outside.ErrUndeclaredProgram) {
 					t.Errorf("RunTool の Proc の SignalGroup = %v (want ErrUndeclaredProgram)", err)
 				}
+				if err := s.Proc.SetNice(4242, 10); !errors.Is(err, outside.ErrUndeclaredProgram) {
+					t.Errorf("RunTool の Proc の SetNice = %v (want ErrUndeclaredProgram)", err)
+				}
+				if err := s.Proc.SetNiceGroup(4242, 10); !errors.Is(err, outside.ErrUndeclaredProgram) {
+					t.Errorf("RunTool の Proc の SetNiceGroup = %v (want ErrUndeclaredProgram)", err)
+				}
 				if made, err := s.FS.CreateExclusive("other/new.txt", nil); made || !errors.Is(err, outside.ErrOutsideRoot) {
 					t.Errorf("fs_roots の外の CreateExclusive = %v, %v (want false・ErrOutsideRoot)", made, err)
 				}

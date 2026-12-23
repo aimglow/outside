@@ -27,6 +27,12 @@ type SysInfoValues struct {
 	// IsStdoutTTY・IsStderrTTY は 標準出力・標準誤りが端末か。
 	IsStdoutTTY bool
 	IsStderrTTY bool
+	// Links は EvalSymlinks が解く symlink の表 (link の絶対 path → target。相対の target は link の dir から)。
+	// 表に無い path は 在る物として そのまま返す。nil なら 渡していない = EvalSymlinks は 誤り (link が 1 つも無い は 空の map)。
+	// key は 途中に 他の link を含まない 整えた path で書く (違えば EvalSymlinks が 誤りを返す)。
+	Links map[string]string
+	// MissingPaths は 無い path (その下も無い)。EvalSymlinks が fs.ErrNotExist を返す。先の無い symlink は target を ここに書く。
+	MissingPaths []string
 	// AlivePids は 居る process の番号。渡した組に無い番号は 居ない。nil なら 渡していない = PidAlive は 誤り (誰も居ない は 空の slice)。
 	// 自分の Pid は 入れなくても 居る。
 	AlivePids []int

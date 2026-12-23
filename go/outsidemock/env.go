@@ -1,6 +1,8 @@
 package outsidemock
 
 import (
+	"maps"
+	"slices"
 	"sync"
 
 	"github.com/aimglow/outside/go/internal/rule"
@@ -28,6 +30,14 @@ func (e *Env) Lookup(name string) (string, bool) {
 	defer e.mu.Unlock()
 	v, ok := e.vars[name]
 	return v, ok
+}
+
+// Names は 表に在る名前を 名前の順で返す (Set・Unset の後の表)。
+func (e *Env) Names() []string {
+	e.record("Names")
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return slices.Sorted(maps.Keys(e.vars))
 }
 
 // Set は 表の name を value にする。名前と値の誤りは real と同じ (置かない)。記録には 名前だけを載せる (値は載せない)。

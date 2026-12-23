@@ -13,11 +13,11 @@ import (
 // 期待の表は 設計書の ports.backend_and_tools を写した物 (設計書の file は test から読まない)。
 var designPorts = map[string][]string{
 	"Clock":      {"Now", "Sleep", "NewTimer", "NewTicker", "After"},
-	"Env":        {"Lookup", "Set", "Unset"},
+	"Env":        {"Lookup", "Names", "Set", "Unset"},
 	"FS":         {"ReadFile", "WriteFile", "ReadDir", "Stat", "Remove", "Open", "AppendFile", "CreateExclusive", "OverwriteAt", "TryLock", "MkdirAll", "Lstat", "Rename", "RemoveAll", "Symlink", "Readlink"},
-	"Proc":       {"Run", "LookPath", "Exec", "Start", "Signal", "SignalGroup"},
+	"Proc":       {"Run", "LookPath", "Exec", "Start", "Signal", "SignalGroup", "SetNice", "SetNiceGroup"},
 	"Workdir":    {"New", "Path", "Cleanup", "FS"},
-	"SysInfo":    {"Hostname", "HomeDir", "ConfigDir", "CacheDir", "Getwd", "Executable", "Pid", "Ppid", "Uid", "PidAlive", "IsTTY", "IsStdoutTTY", "IsStderrTTY"},
+	"SysInfo":    {"Hostname", "HomeDir", "ConfigDir", "CacheDir", "Getwd", "Executable", "EvalSymlinks", "Pid", "Ppid", "Uid", "PidAlive", "IsTTY", "IsStdoutTTY", "IsStderrTTY"},
 	"IdGen":      {"NewID"},
 	"Random":     {"Read"},
 	"StopSignal": {"Watch", "WatchWithHangup"},

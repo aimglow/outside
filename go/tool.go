@@ -240,6 +240,17 @@ func (e limitEnv) Lookup(name string) (string, bool) {
 	return e.inner.Lookup(name)
 }
 
+// Names は 宣言した名前のうち 在る物だけを返す。
+func (e limitEnv) Names() []string {
+	var names []string
+	for _, name := range e.inner.Names() {
+		if e.names[name] {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
 // Set は 宣言した名前だけを置かせる。宣言に無い名前は ErrUndeclaredEnv (置かない)。
 func (e limitEnv) Set(name, value string) error {
 	if !e.names[name] {
@@ -453,6 +464,16 @@ func (p limitProc) Signal(pid int, _ os.Signal) error {
 // SignalGroup は 送らない (理由は Signal と同じ)。
 func (p limitProc) SignalGroup(pgid int, _ os.Signal) error {
 	return fmt.Errorf("%w: process group %d への signal", ErrUndeclaredProgram, pgid)
+}
+
+// SetNice は 変えない (理由は Signal と同じ)。
+func (p limitProc) SetNice(pid, _ int) error {
+	return fmt.Errorf("%w: process %d の nice", ErrUndeclaredProgram, pid)
+}
+
+// SetNiceGroup は 変えない (理由は Signal と同じ)。
+func (p limitProc) SetNiceGroup(pgid, _ int) error {
+	return fmt.Errorf("%w: process group %d の nice", ErrUndeclaredProgram, pgid)
 }
 
 func (p limitProc) LookPath(name string) (string, error) {

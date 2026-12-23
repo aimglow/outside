@@ -137,15 +137,17 @@ ports:
         Advance・Sleep で期限を過ぎた Timer・Ticker・After を 期限の順に発火する (channel に その期限の時刻を送る)。Ticker は 過ぎた回数だけ発火を試みる。
     - name: Env
       does: 環境変数を名前で読む。この process の環境変数を名前で置く・外す。
-      methods: [Lookup, Set, Unset]
+      methods: [Lookup, Names, Set, Unset]
       rule: >
-        全部の一覧 (Environ) は持たない (宣言した名前だけを読ませる絞りを迂回させない)。子 process は Proc が 親の環境から Cmd.Unset を外し Cmd.Env を足して受ける
-        (子へ渡す環境を組み替える時は 一覧を読まず Lookup で要る名前を読み Cmd.Env・Cmd.Unset で渡す)。
+        Names() は 今 在る環境変数の名前を 名前の順で返す (名前を前もって知らない物を前方一致で探す時に使う)。= の無い物と 使えない名前は 載せない。
+        値を並べた一覧 (Environ) は持たない (秘密の値が まとめて log や鍵へ流れる形を作らない。値は 名前を選んで Lookup で引く)。RunTool の Env の Names は 宣言に在る名前だけ (宣言した名前だけを読ませる絞りを迂回させない)。
+        子 process は Proc が 親の環境から Cmd.Unset を外し Cmd.Env を足して受ける
+        (子へ渡す環境を組み替える時は 外す名前を Cmd.Unset へ・足す物を Cmd.Env へ渡す)。
         Set(name, value) は この process の環境変数を置き 以後の Lookup と 以後に起こす子 process に効く。Unset(name) は 外す (無い名前も 誤りでない)。
         元へ戻す時は 先に Lookup で値と在るかを読み Set か Unset で戻す。process 全体に効く (並行に動く処理からも見える)。
         名前が空・= か NUL を含む・値が NUL を含む Set は 誤り (置かない)。名前が空・= か NUL を含む Unset は 誤り。
         RunTool の渡す Env は 宣言 (env) に在る名前だけを置き・外せる。宣言に無い名前の Set・Unset は ErrUndeclaredEnv (置かない・外さない)。
-      mock: 渡した表だけを返す。表に無い名前は 無い と返す。Set・Unset は その表を書き換える (機体の環境変数は 読まず 変えない)。名前と値の誤りは real と同じ。
+      mock: 渡した表だけを返す。表に無い名前は 無い と返す。Names は 表の名前。Set・Unset は その表を書き換える (機体の環境変数は 読まず 変えない)。名前と値の誤りは real と同じ。
     - name: FS
       does: 宣言した根の下の file を読む・書く・一覧する。
       methods: [ReadFile, WriteFile, ReadDir, Stat, Remove, Open, AppendFile, CreateExclusive, OverwriteAt, TryLock, MkdirAll, Lstat, Rename, RemoveAll, Symlink, Readlink]
@@ -190,8 +192,8 @@ ports:
         TryLock の印は 木が持つ (実体の識別ごと)。他の保持者は 同じ木の View (DefaultView 等) か 同じ FS の TryLock で作り unlock で外す。SetLockErr(path, err) で その path の TryLock を 測れない にする (nil で戻す。file は作らない)。
         TryLock と 効いた unlock (Unlock) を 呼んだ FS に記録する。
     - name: Proc
-      does: 宣言した名前の program を起こし 結果を返す。この process を 宣言した program で置き換える。待たずに 切り離した子を起こす。番号で名指した process か process group へ signal を送る。
-      methods: [Run, LookPath, Exec, Start, Signal, SignalGroup]
+      does: 宣言した名前の program を起こし 結果を返す。この process を 宣言した program で置き換える。待たずに 切り離した子を起こす。番号で名指した process か process group へ signal を送る・優先度を決める。
+      methods: [Run, LookPath, Exec, Start, Signal, SignalGroup, SetNice, SetNiceGroup]
       rule: >
         Cmd.KillGroup が true なら 子を 新しい process group で起こし ctx が終わった時 group 全体 (孫まで) へ SIGTERM、Cmd.KillGrace (0 なら 5s) の後に まだ居れば SIGKILL を送る。
         false なら 今までどおり 子だけを止める。ctx の終わりで止めた時は Result.Killed = true で 誤りは ctx の誤りを包む (子が自分で終えた時は Killed = false)。
@@ -235,9 +237,14 @@ ports:
         nil は 送れた だけを言う (相手が止まったとは限らない)。番号は 使い回される = 送る直前に 同じ process かを 呼び手が確かめる。
         SignalGroup(pgid, sig) は group の全員へ送る (pgid は 正の番号)。誤りの分け方は Signal と同じ。nil は 1 つ以上へ送れた事。darwin は 終わったが待たれていない process だけの group に 権限が無い を返す。Run の子の group を ctx で止めるのは Cmd.KillGroup。
         unix でない OS では 誤り。RunTool の Proc は 送らず ErrUndeclaredProgram (宣言は program の名前だけで 送る相手を書く所が無い)。
+        SetNice(pid, nice) と SetNiceGroup(pgid, nice) は 優先度を nice (-20 から 19。大きいほど譲る。足し算ではない) にする (setpriority)。番号の誤りと 誤りの分け方は Signal と同じ。nice の範囲の外は fs.ErrInvalid (OS は黙って丸める)。
+        値を小さくするのは root でなければ 権限が無い。後から起こす子は 値を継ぎ 既に居る子は変わらない。linux の値は thread ごと。setpriority を持たない OS では 誤り。RunTool の Proc は 変えず ErrUndeclaredProgram。
+        Cmd.InheritStdin が true なら Run の子は 親の標準入力を そのまま使う (端末なら 子から見ても端末)。Stdin・StdinReader と一緒は 誤り。Exec・Start に渡すのは 誤り。
+        親の標準入力が端末の時に KillGroup か NewSession と一緒に渡すのは 誤り (子を起こさない。端末の前景から外れた子は 読んだ所で SIGTTIN で止まり 終わらない)。端末でなければ 一緒に使える。
       mock: Exec は Cmd を記録し (Execs で読める) 置き換えた事として nil を返す (real は戻らない)。宣言に無い名前・使わない field の誤りは real と同じ。
         Start は Cmd と path を記録し (Starts で読める) out の path の file を 無ければ作り (AppendFile で 空を足す) 決めた pid (1001 から 呼んだ順に 1 ずつ) を返す。誤りの組は real と同じ。
         Signal は WithSignal(fn)、SignalGroup は WithGroupSignal(fn) の関数で答え (nil = 届いた。居ない・権限が無い は fn が os.ErrProcessDone・fs.ErrPermission を返す) 届いた番号と signal を Signals で返す。宣言していなければ 誤り (居ない とも 届いた とも言わない)。番号と signal の誤りは real と同じ。
+        SetNice は WithNice(fn)、SetNiceGroup は WithGroupNice(fn) の関数で答え 効いた物を Nices で返す。宣言していなければ 誤り。WithTerminalStdin() は 親の標準入力が端末である事を宣言する (InheritStdin と KillGroup・NewSession の誤りを起こす)。
         起こされた Cmd (引数・Stdin・Env・Unset・Dir・KillGroup・KillGrace・NewSession・Stdout・Stderr) を記録し (親の環境変数は読まない) 決めた結果を返す。
         Cmd.Stdout・Cmd.Stderr が在れば 決めた結果の Stdout・Stderr を その writer へ書き Result では 空にする (real と同じ形)。ctx を受ける関数を宣言でき ctx が終わった時は Killed = true と ctx の誤りを返す (実の process・実時間を使わない)。LookPath は 渡した path を返す (渡していない名前は 見つからない誤り)。
         StdinReader は Cmd の儘 宣言の関数へ渡る (関数が読む)。Result.Usage は 宣言の関数が返した値の儘 (宣言しなければ Known = false)。Stdin と一緒に渡すのは real と同じ誤り。
@@ -251,9 +258,11 @@ ports:
       mock: memory の上の木。FS も memory の上。
     - name: SysInfo
       does: 動いている機体と process の値を返す (host の名前・home の dir・process の番号・この process の実行 file・標準入力が端末か)。
-      methods: [Hostname, HomeDir, ConfigDir, CacheDir, Getwd, Executable, Pid, Ppid, Uid, PidAlive, IsTTY, IsStdoutTTY, IsStderrTTY]
+      methods: [Hostname, HomeDir, ConfigDir, CacheDir, Getwd, Executable, EvalSymlinks, Pid, Ppid, Uid, PidAlive, IsTTY, IsStdoutTTY, IsStderrTTY]
       rule: >
         Hostname・HomeDir・ConfigDir (user の設定の置き場)・CacheDir (user の cache の置き場)・Getwd (process の今の作業 dir)・Executable (この process の実行 file の path) は 引けなければ 誤りを返す (空の文字で黙らない)。
+        EvalSymlinks(path) は 絶対 path の 途中と末尾の symlink を全部解いた 実体の path を返す (FS の根に依らない = 根の外を指す絶対の symlink も解く。中身は読まない)。link の後の ../ は 解いた先の親。
+        無い path・先の無い link は fs.ErrNotExist、絶対 path でない物は fs.ErrInvalid、輪は その他の誤り。大文字と小文字は 渡した儘 (区別しない file system で実の名前へは直さない)。
         IsStdoutTTY・IsStderrTTY は 標準出力・標準誤りを IsTTY と同じ見方で答える。
         IsTTY は 標準入力が 端末か (端末の属性を ioctl で読める = isatty)。/dev/null などの 端末でない文字 device は false。
         端末の ioctl を持たない OS (darwin・BSD・linux の外) では 文字 device かで答える。
@@ -265,6 +274,7 @@ ports:
       mock: >
         渡した値を返す。渡していない値は 誤り (Hostname・HomeDir・ConfigDir・CacheDir・Getwd・Executable) か 0・false。Uid の 0 は root を表す = root かで分かれる code の test は 必ず渡す。
         PidAlive は 渡した組で答える (AlivePids = 居る番号、UnknownPids = 測れない番号、他は 居ない)。AlivePids が nil なら 渡していない = 誤り (誰も居ない は 空の slice)。自分の Pid は いつも居る。
+        EvalSymlinks は 渡した表 (Links = link の絶対 path → target、MissingPaths = 無い path) で解く。表に無い path は 在る物として そのまま返す。Links が nil なら 渡していない = 誤り。
         SetPidAlive(pid, alive) で 途中から変える。番号の誤りは real と同じ。
     - name: Session
       does: この process を 端末から切り離す (端末の pane が消えても 仕事を続ける)。

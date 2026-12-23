@@ -500,3 +500,26 @@ exit = 0 違反なし / 1 違反あり / 3 読めない (判定不能)。
 
 - docs: signal を送る `syscall.Kill(pid, sig)` の受け先を go の `Proc.Signal`・`Proc.SignalGroup` に、`os.Getuid` の受け先を go の `SysInfo` (`Uid`) に決めた (app-rules.md §2)。
 - 利用する側がやる事: `./scripts/sync-outside.sh docs docs/v0.18.0` で写しを替える。口は go/v0.33.0 から在る。
+
+## go/v0.34.0 (2026-12-24)
+
+- go: Proc に `SetNice(pid, nice int) error` と `SetNiceGroup(pgid, nice int) error` を足した。番号で名指した process・process group の優先度を決める。ccark #10518 の頼み。
+  - nice は -20 から 19 の値そのもの (足し算ではない。大きいほど譲る)。居ない = os.ErrProcessDone / 権限が無い = fs.ErrPermission / 番号か nice の誤り = fs.ErrInvalid。
+  - 値を小さくするのは root でなければ 権限が無い。後から起こす子は 値を継ぎ 既に居る子は変わらない。linux の値は thread ごと。RunTool の Proc は 変えず ErrUndeclaredProgram。
+  - mock: `WithNice(fn)`・`WithGroupNice(fn)` で結果を決め `Nices()` で 効いた物を読む。宣言しなければ 誤り。
+- go: Cmd に `InheritStdin bool` を足した (Run だけが使う)。子は 親の標準入力を そのまま使う (端末なら 子から見ても端末)。ccark #10518 の頼み。
+  - Stdin・StdinReader と一緒は 誤り。Exec・Start に渡すのは 誤り。
+  - 親の標準入力が端末の時に KillGroup か NewSession と一緒に渡すのは 誤り (前景から外れた子は 端末を読んだ所で止まり 終わらない)。端末でなければ 一緒に使える ∴ `KillGroup: !sys.IsTTY()` の形で分ける。
+  - mock: Cmds() に残る。`WithTerminalStdin()` で 親の標準入力が端末である事を宣言する。
+- go: SysInfo に `EvalSymlinks(path string) (string, error)` を足した。絶対 path の 途中と末尾の symlink を全部解いた 実体の path を返す。ccark #10516 の頼み。
+  - FS の根に依らず 絶対の symlink も解く。無い path・先の無い symlink = fs.ErrNotExist / 絶対 path でない = fs.ErrInvalid / 輪 = その他の誤り。大文字と小文字は 渡した儘。
+  - mock: `SysInfoValues` の `Links` (link の絶対 path → target) と `MissingPaths` (無い path)。表に無い path は そのまま返す。Links を渡さなければ 誤り。
+- go: Env に `Names() []string` を足した。今 在る環境変数の名前を 名前の順で返す (値は返さない)。ccark #10544 の頼み。
+  - 名前を前もって知らない物を 前方一致で探す時に使う。値は Lookup で引き、子から外す時は Cmd.Unset へ渡す (子は 親の環境から Unset を外し Env を足した物を受ける)。
+  - RunTool の Env は 宣言に在る名前のうち 今 在る物だけを返す。mock は 表の名前 (Set・Unset の後)。
+- 利用する側がやる事: outside.Proc を自前で実装している型は SetNice・SetNiceGroup を、outside.SysInfo なら EvalSymlinks を、outside.Env なら Names を足す (埋め込んだ型と outside の mock は 不要)。
+
+## docs/v0.19.0 (2026-12-24)
+
+- docs: `filepath.EvalSymlinks` の受け先を go の `SysInfo` (`EvalSymlinks`) に、`syscall.Setpriority` の受け先を go の `Proc.SetNice`・`Proc.SetNiceGroup` に決めた (app-rules.md §2)。
+- 利用する側がやる事: `./scripts/sync-outside.sh docs docs/v0.19.0` で写しを替える。口は go/v0.34.0 から在る。

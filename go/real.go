@@ -54,6 +54,8 @@ func NewEnv() Env { return realEnv{} }
 
 func (realEnv) Lookup(name string) (string, bool) { return os.LookupEnv(name) }
 
+func (realEnv) Names() []string { return rule.EnvNames(os.Environ()) }
+
 func (realEnv) Set(name, value string) error {
 	if err := rule.EnvName(name); err != nil {
 		return err
@@ -645,6 +647,17 @@ func (realSysInfo) Executable() (string, error) {
 	return nonEmpty("この process の実行 file", v, err)
 }
 
+func (realSysInfo) EvalSymlinks(p string) (string, error) {
+	if !filepath.IsAbs(p) {
+		return "", fmt.Errorf("outside: %q は 絶対 path でない: %w", p, fs.ErrInvalid)
+	}
+	out, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		return "", fmt.Errorf("outside: %s の symlink を解けない: %w", p, err)
+	}
+	return out, nil
+}
+
 func (realSysInfo) Pid() int { return os.Getpid() }
 
 func (realSysInfo) Ppid() int { return os.Getppid() }
@@ -836,6 +849,27 @@ func sendChecked(what string, n int, sig os.Signal, send func(int, syscall.Signa
 	return nil
 }
 
+// SetNice は Signal と同じ番号の確かめの後 優先度を決める (0 は OS が 自分と読むので 先に落とす)。
+func (realProc) SetNice(pid, nice int) error { return niceChecked("process", pid, nice, setNice) }
+
+// SetNiceGroup は SetNice と同じ確かめの後 group の全員の優先度を決める。
+func (realProc) SetNiceGroup(pgid, nice int) error {
+	return niceChecked("process group", pgid, nice, setGroupNice)
+}
+
+func niceChecked(what string, n, nice int, set func(int, int) error) error {
+	if err := rule.CheckTarget(n); err != nil {
+		return err
+	}
+	if err := rule.CheckNice(nice); err != nil {
+		return err
+	}
+	if err := set(n, nice); err != nil {
+		return fmt.Errorf("outside: %s %d の nice を %d にできない: %w", what, n, nice, err)
+	}
+	return nil
+}
+
 // Exec は この process を 宣言した program で置き換える。成功すれば 戻らない。
 func (p realProc) Exec(c Cmd) error {
 	file, ok := p.programs[c.Name]
@@ -902,6 +936,9 @@ func checkStart(c Cmd) error {
 	if c.Stdin != nil || c.StdinReader != nil {
 		set = append(set, "Stdin・StdinReader")
 	}
+	if c.InheritStdin {
+		set = append(set, "InheritStdin")
+	}
 	if c.StdoutLimit != 0 {
 		set = append(set, "StdoutLimit")
 	}
@@ -952,6 +989,9 @@ func checkExec(c Cmd) error {
 	if c.Stdin != nil || c.StdinReader != nil {
 		set = append(set, "Stdin・StdinReader")
 	}
+	if c.InheritStdin {
+		set = append(set, "InheritStdin")
+	}
 	if c.StdoutLimit != 0 {
 		set = append(set, "StdoutLimit")
 	}
@@ -983,6 +1023,9 @@ func (p realProc) Run(ctx context.Context, c Cmd) (Result, error) {
 	if err := checkOutput(c); err != nil {
 		return Result{}, err
 	}
+	if c.InheritStdin && (c.KillGroup || c.NewSession) && isTerminal(os.Stdin) {
+		return Result{}, fmt.Errorf("outside: program %s: 標準入力が端末の時 InheritStdin と KillGroup・NewSession は 一緒に使えない (前景から外れた子は 端末を読んだ所で止まる)", c.Name)
+	}
 	if file == "" {
 		found, err := exec.LookPath(c.Name)
 		if err != nil {
@@ -1002,6 +1045,9 @@ func (p realProc) Run(ctx context.Context, c Cmd) (Result, error) {
 	}
 	if c.Stdin != nil {
 		cmd.Stdin = bytes.NewReader(c.Stdin)
+	}
+	if c.InheritStdin {
+		cmd.Stdin = os.Stdin
 	}
 	var feed *stdinFeed
 	if c.StdinReader != nil {
@@ -1092,6 +1138,9 @@ func checkOutput(c Cmd) error {
 	}
 	if c.Stdin != nil && c.StdinReader != nil {
 		return errors.New("outside: Stdin と StdinReader は 一緒に渡せない")
+	}
+	if c.InheritStdin && (c.Stdin != nil || c.StdinReader != nil) {
+		return errors.New("outside: InheritStdin と Stdin・StdinReader は 一緒に渡せない")
 	}
 	return nil
 }

@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -25,6 +26,9 @@ func envSetContract(t *testing.T, e outside.Env) {
 	}
 	if v, ok := e.Lookup(envSetName); !ok || v != "one" {
 		t.Errorf("Set の後の Lookup = %q, %v", v, ok)
+	}
+	if !slices.Contains(e.Names(), envSetName) {
+		t.Error("Set の後の Names に 名前が無い")
 	}
 	if err := e.Set(envSetName, ""); err != nil {
 		t.Fatalf("空の値の Set = %v", err)
@@ -57,6 +61,9 @@ func envSetContract(t *testing.T, e outside.Env) {
 	}
 	if v, ok := e.Lookup(envSetName); ok || v != "" {
 		t.Errorf("Unset の後の Lookup = %q, %v (want 無い)", v, ok)
+	}
+	if slices.Contains(e.Names(), envSetName) {
+		t.Error("Unset の後の Names に 名前が残る")
 	}
 	if err := e.Unset(envSetName); err != nil {
 		t.Errorf("無い名前の Unset = %v (want 誤り無し)", err)
@@ -123,8 +130,11 @@ func TestContract_TC_OUT_ENV_SET(t *testing.T) {
 // TC-OUT-ENV-SET (RunTool): 宣言に無い名前の Set・Unset は ErrUndeclaredEnv で 置かない・外さない。
 func TestRunTool_TC_OUT_ENV_SET_Declared(t *testing.T) {
 	w := newWorld(t, "repo")
-	decl := outside.Decl{Env: []string{"ALLOWED"}}
+	decl := outside.Decl{Env: []string{"ALLOWED", "ABSENT"}}
 	err := outside.RunToolWith(decl, w.base(), func(s outside.Set) error {
+		if got := s.Env.Names(); !slices.Equal(got, []string{"ALLOWED"}) {
+			t.Errorf("Names = %v (want 宣言に在り 今 在る ALLOWED だけ)", got)
+		}
 		if err := s.Env.Set("ALLOWED", "changed"); err != nil {
 			t.Errorf("宣言に在る名前の Set = %v", err)
 		}

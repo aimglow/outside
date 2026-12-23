@@ -30,6 +30,11 @@ type Proc struct {
 	signals  []SentSignal
 	// groupSignalFn は SignalGroup の結果を決める関数。
 	groupSignalFn func(pgid int, sig os.Signal) error
+	// niceFn・groupNiceFn は SetNice・SetNiceGroup の結果を決める関数。nices は 効いた物。
+	niceFn, groupNiceFn func(n, nice int) error
+	nices               []NiceSet
+	// terminalStdin は 親の標準入力が端末か (WithTerminalStdin)。
+	terminalStdin bool
 }
 
 // SentSignal は 届いた signal と 届いた相手の番号。Group が true なら Pid は process group の番号 (SignalGroup)。
@@ -133,7 +138,7 @@ func (p *Proc) Start(cmd outside.Cmd, out outside.FS, path string) (int, error) 
 	if !ok {
 		return 0, fmt.Errorf("%w: %s", outside.ErrUndeclaredProgram, cmd.Name)
 	}
-	if cmd.Stdin != nil || cmd.StdinReader != nil || cmd.StdoutLimit != 0 || cmd.KillGroup || cmd.KillGrace != 0 || cmd.NewSession || cmd.Stdout != nil || cmd.Stderr != nil || cmd.OnStart != nil || cmd.BeforeKill != nil {
+	if cmd.Stdin != nil || cmd.StdinReader != nil || cmd.InheritStdin || cmd.StdoutLimit != 0 || cmd.KillGroup || cmd.KillGrace != 0 || cmd.NewSession || cmd.Stdout != nil || cmd.Stderr != nil || cmd.OnStart != nil || cmd.BeforeKill != nil {
 		return 0, errors.New("outsidemock: Start は Name・Args・Env・Unset・Dir だけを使う")
 	}
 	if out == nil {
@@ -150,6 +155,83 @@ func (p *Proc) Start(cmd outside.Cmd, out outside.FS, path string) (int, error) 
 	call.Cmd.Unset = append([]string(nil), cmd.Unset...)
 	p.starts = append(p.starts, call)
 	return call.Pid, nil
+}
+
+// WithTerminalStdin は 親の標準入力が端末である事を宣言し p を返す (宣言しなければ 端末でない)。
+// 端末なら InheritStdin と KillGroup・NewSession を一緒に渡す Run は 誤り (real と同じ)。
+func (p *Proc) WithTerminalStdin() *Proc {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.terminalStdin = true
+	return p
+}
+
+// NiceSet は 効いた優先度の決め。Group が true なら Pid は process group の番号 (SetNiceGroup)。
+type NiceSet struct {
+	Pid   int
+	Group bool
+	Nice  int
+}
+
+// WithNice は SetNice の結果を決める関数 fn を宣言し p を返す (前の宣言は 置き換わる)。
+// fn が返す物: nil = 効いた (Nices に残る) / os.ErrProcessDone = 居ない / fs.ErrPermission = 権限が無い / 他の誤り = 決められない。
+func (p *Proc) WithNice(fn func(pid, nice int) error) *Proc {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.niceFn = fn
+	return p
+}
+
+// WithGroupNice は SetNiceGroup の結果を決める関数 fn を宣言し p を返す。fn が返す物は WithNice と同じ。
+func (p *Proc) WithGroupNice(fn func(pgid, nice int) error) *Proc {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.groupNiceFn = fn
+	return p
+}
+
+// SetNice は WithNice の関数で答える (process に触らない)。宣言していなければ 誤り。番号と nice の誤りは real と同じで 関数を呼ばない。
+func (p *Proc) SetNice(pid, nice int) error {
+	p.record("SetNice", strconv.Itoa(pid), strconv.Itoa(nice))
+	return p.setNice(pid, false, nice)
+}
+
+// SetNiceGroup は WithGroupNice の関数で答える。他は SetNice と同じ。
+func (p *Proc) SetNiceGroup(pgid, nice int) error {
+	p.record("SetNiceGroup", strconv.Itoa(pgid), strconv.Itoa(nice))
+	return p.setNice(pgid, true, nice)
+}
+
+func (p *Proc) setNice(n int, group bool, nice int) error {
+	if err := rule.CheckTarget(n); err != nil {
+		return err
+	}
+	if err := rule.CheckNice(nice); err != nil {
+		return err
+	}
+	p.mu.Lock()
+	fn, what, with := p.niceFn, "process", "WithNice"
+	if group {
+		fn, what, with = p.groupNiceFn, "process group", "WithGroupNice"
+	}
+	p.mu.Unlock()
+	if fn == nil {
+		return fmt.Errorf("outsidemock: %s %d の nice を %d にした時の結果 (%s) が宣言されていない", what, n, nice, with)
+	}
+	if err := fn(n, nice); err != nil {
+		return fmt.Errorf("outsidemock: %s %d の nice を %d にできない: %w", what, n, nice, err)
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.nices = append(p.nices, NiceSet{Pid: n, Group: group, Nice: nice})
+	return nil
+}
+
+// Nices は 効いた SetNice・SetNiceGroup を 効いた順に返す (誤りになった分は Calls にだけ残る)。
+func (p *Proc) Nices() []NiceSet {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]NiceSet(nil), p.nices...)
 }
 
 // Execs は Exec に渡された Cmd を 渡された順に返す (置き換えの中身を test が検める)。
@@ -175,14 +257,14 @@ func (p *Proc) Exec(cmd outside.Cmd) error {
 	if _, ok := p.programs[cmd.Name]; !ok {
 		return fmt.Errorf("%w: %s", outside.ErrUndeclaredProgram, cmd.Name)
 	}
-	if cmd.Dir != "" || cmd.Stdin != nil || cmd.StdinReader != nil || cmd.StdoutLimit != 0 || cmd.KillGroup || cmd.KillGrace != 0 || cmd.NewSession || cmd.Stdout != nil || cmd.Stderr != nil || cmd.OnStart != nil || cmd.BeforeKill != nil {
+	if cmd.Dir != "" || cmd.Stdin != nil || cmd.StdinReader != nil || cmd.InheritStdin || cmd.StdoutLimit != 0 || cmd.KillGroup || cmd.KillGrace != 0 || cmd.NewSession || cmd.Stdout != nil || cmd.Stderr != nil || cmd.OnStart != nil || cmd.BeforeKill != nil {
 		return errors.New("outsidemock: Exec は Name・Args・Env・Unset だけを使う")
 	}
 	p.execs = append(p.execs, cmd)
 	return nil
 }
 
-// Cmds は 起こされた Cmd を 起こされた順に返す (Stdin・Env・Unset・Dir・KillGroup・KillGrace・NewSession・Stdout・Stderr まで test から読める)。
+// Cmds は 起こされた Cmd を 起こされた順に返す (Stdin・InheritStdin・Env・Unset・Dir・KillGroup・KillGrace・NewSession・Stdout・Stderr まで test から読める)。
 func (p *Proc) Cmds() []outside.Cmd {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -264,6 +346,7 @@ func (p *Proc) Run(ctx context.Context, cmd outside.Cmd) (outside.Result, error)
 	p.mu.Lock()
 	p.cmds = append(p.cmds, cmd)
 	fn, ok := p.programs[cmd.Name]
+	terminal := p.terminalStdin
 	p.mu.Unlock()
 	if !ok {
 		return outside.Result{}, fmt.Errorf("%w: %s", outside.ErrUndeclaredProgram, cmd.Name)
@@ -276,6 +359,12 @@ func (p *Proc) Run(ctx context.Context, cmd outside.Cmd) (outside.Result, error)
 	}
 	if cmd.Stdin != nil && cmd.StdinReader != nil {
 		return outside.Result{}, errors.New("outsidemock: Stdin と StdinReader は 一緒に渡せない")
+	}
+	if cmd.InheritStdin && (cmd.Stdin != nil || cmd.StdinReader != nil) {
+		return outside.Result{}, errors.New("outsidemock: InheritStdin と Stdin・StdinReader は 一緒に渡せない")
+	}
+	if cmd.InheritStdin && (cmd.KillGroup || cmd.NewSession) && terminal {
+		return outside.Result{}, errors.New("outsidemock: 標準入力が端末の時 InheritStdin と KillGroup・NewSession は 一緒に使えない")
 	}
 	if err := ctx.Err(); err != nil {
 		return outside.Result{Killed: true}, err

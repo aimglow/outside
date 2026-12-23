@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -117,6 +118,24 @@ func envContract(t *testing.T, e outside.Env) {
 	}
 	if v, ok := e.Lookup(envAbsent); ok || v != "" {
 		t.Errorf("Lookup(%s) = %q, %v", envAbsent, v, ok)
+	}
+	names := e.Names()
+	if !slices.IsSorted(names) || len(slices.Compact(slices.Clone(names))) != len(names) {
+		t.Errorf("Names が 名前の順でないか 重なる: %v", names)
+	}
+	for name, want := range map[string]bool{envSet: true, envEmpty: true, envAbsent: false} {
+		if got := slices.Contains(names, name); got != want {
+			t.Errorf("Names に %s が在る = %v (want %v)", name, got, want)
+		}
+	}
+	for i, name := range names {
+		if _, ok := e.Lookup(name); !ok {
+			t.Errorf("Names の %s が Lookup で引けない", name)
+		}
+		names[i] = "changed"
+	}
+	if slices.Contains(e.Names(), "changed") {
+		t.Error("返した slice の書き換えが 環境に効いた")
 	}
 }
 
