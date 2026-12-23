@@ -25,6 +25,16 @@ func probePid(int) (bool, error) {
 	return false, errors.New("PidAlive は unix でない OS では使えない")
 }
 
+// sendSignal は unix でない OS では 誤り。
+func sendSignal(int, syscall.Signal) error {
+	return errors.New("Signal は unix でない OS では使えない")
+}
+
+// sendGroupSignal は unix でない OS では 誤り。
+func sendGroupSignal(int, syscall.Signal) error {
+	return errors.New("SignalGroup は unix でない OS では使えない")
+}
+
 // execProcess は unix でない OS では 誤り (process を置き換える exec(2) を持たない)。
 func execProcess(string, []string, []string) error {
 	return errors.New("Exec は unix でない OS では使えない")

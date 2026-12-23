@@ -30,8 +30,8 @@ test を書く前に ccark の `docs/conventions/test-writing.md`（R0〜R7・V1
 | **file の排他** | `syscall.Flock` | `libs/outside/go` の `FS.TryLock`（待たずに試す。待ちの周回は `Clock`） |
 | **環境変数** | `os.Getenv`, `process.env`, `Platform.environment` | `libs/outside/{go,next,flutter}` の `Getenv` / `env` |
 | **乱数・ID 生成** | `math/rand`, `crypto/rand`, `Math.random()`, `randomUUID()`, `Random()` | `libs/outside/{go,next,angular,flutter}` の `IdGen` (`NewID` / `newId`)。暗号の byte 列 (鍵・nonce・token) は go の `Random` |
-| **外部プロセス実行** | `exec.Command`, `child_process`, `Process.run` | `libs/outside/{go,next,flutter}` の `Cmd` / `exec` / `process` |
-| **マシン・プロセス情報** | `os.Getpid`, `os.Hostname`, `os.UserHomeDir`, `process.cwd`, `__dirname`, `syscall.Kill(pid, 0)`（生死の確かめ） | `libs/outside/go` の `Sys`（生死は `PidAlive`。他言語では仮想固定値を使用） |
+| **外部プロセス実行** | `exec.Command`, `child_process`, `Process.run`, `syscall.Kill(pid, sig)`（signal を送る） | `libs/outside/{go,next,flutter}` の `Cmd` / `exec` / `process`（signal は go の `Proc.Signal`・`Proc.SignalGroup`） |
+| **マシン・プロセス情報** | `os.Getpid`, `os.Getuid`, `os.Hostname`, `os.UserHomeDir`, `process.cwd`, `__dirname`, `syscall.Kill(pid, 0)`（生死の確かめ） | `libs/outside/go` の `Sys`（生死は `PidAlive`。他言語では仮想固定値を使用） |
 | **止める頼みの signal** | `signal.Notify`, `signal.NotifyContext`, `signal.Ignore`, `signal.Reset` | `libs/outside/go` の `StopSignal` (`Watch`。端末・ssh の切断 (SIGHUP) も受けるなら `WatchWithHangup`。受けた時に終わる ctx を返し、どの signal かは `StopSignalOf(context.Cause(ctx))` で型で引く。test は mock の `Send` で受けた事にする) |
 | **ブラウザ Storage** | `localStorage`, `sessionStorage` | `libs/outside/angular` の `localStorage` / `sessionStorage` |
 | **Cookie / FW API / IPC** | `next/headers` (`cookies()`), `SharedPreferences`, 実 UDS ソケット, 外部 SDK | `libs/platform/*` または `apps/<app>/src/platform/*` |

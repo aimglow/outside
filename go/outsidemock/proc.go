@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
+	"strconv"
 	"sync"
 
 	"github.com/aimglow/outside/go"
+	"github.com/aimglow/outside/go/internal/rule"
 )
 
 // Func は ctx を受けて 結果を決める関数 (WithFunc で宣言する)。実の process・実時間を使わない。
@@ -23,6 +26,81 @@ type Proc struct {
 	execs    []outside.Cmd
 	starts   []StartCall
 	runPids  int
+	signalFn func(pid int, sig os.Signal) error
+	signals  []SentSignal
+	// groupSignalFn は SignalGroup の結果を決める関数。
+	groupSignalFn func(pgid int, sig os.Signal) error
+}
+
+// SentSignal は 届いた signal と 届いた相手の番号。Group が true なら Pid は process group の番号 (SignalGroup)。
+type SentSignal struct {
+	Pid    int
+	Group  bool
+	Signal os.Signal
+}
+
+// WithSignal は Signal の結果を決める関数 fn を宣言し p を返す (前の宣言は 置き換わる)。fn が返す物:
+// nil = 届いた (Signals に残る) / os.ErrProcessDone = 居ない / fs.ErrPermission = 送る権限が無い / 他の誤り = 送れない。
+// 相手が止まる事は fn の中で SysInfo.SetPidAlive(pid, false) を呼んで表す。
+func (p *Proc) WithSignal(fn func(pid int, sig os.Signal) error) *Proc {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.signalFn = fn
+	return p
+}
+
+// WithGroupSignal は SignalGroup の結果を決める関数 fn を宣言し p を返す。fn が返す物は WithSignal と同じ。
+func (p *Proc) WithGroupSignal(fn func(pgid int, sig os.Signal) error) *Proc {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.groupSignalFn = fn
+	return p
+}
+
+// Signal は WithSignal の関数で答える (process へ何も送らない)。宣言していなければ 誤り (居ないとも 届いたとも言わない)。
+// 番号と signal の誤りは real と同じで 関数を呼ばない。記録の Args は 番号と signal の名。
+func (p *Proc) Signal(pid int, sig os.Signal) error {
+	p.record("Signal", strconv.Itoa(pid), fmt.Sprint(sig))
+	return p.signal(pid, false, sig)
+}
+
+// SignalGroup は WithGroupSignal の関数で答える。他は Signal と同じ。
+func (p *Proc) SignalGroup(pgid int, sig os.Signal) error {
+	p.record("SignalGroup", strconv.Itoa(pgid), fmt.Sprint(sig))
+	return p.signal(pgid, true, sig)
+}
+
+func (p *Proc) signal(n int, group bool, sig os.Signal) error {
+	if err := rule.CheckTarget(n); err != nil {
+		return err
+	}
+	s, err := rule.CheckSignal(sig)
+	if err != nil {
+		return err
+	}
+	p.mu.Lock()
+	fn, what, with := p.signalFn, "process", "WithSignal"
+	if group {
+		fn, what, with = p.groupSignalFn, "process group", "WithGroupSignal"
+	}
+	p.mu.Unlock()
+	if fn == nil {
+		return fmt.Errorf("outsidemock: %s %d へ %s を送った時の結果 (%s) が宣言されていない", what, n, s, with)
+	}
+	if err := fn(n, s); err != nil {
+		return fmt.Errorf("outsidemock: %s %d へ %s を送れない: %w", what, n, s, err)
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.signals = append(p.signals, SentSignal{Pid: n, Group: group, Signal: s})
+	return nil
+}
+
+// Signals は 届いた signal を 届いた順に返す (誤りになった分は Calls にだけ残る)。
+func (p *Proc) Signals() []SentSignal {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]SentSignal(nil), p.signals...)
 }
 
 // StartCall は Start に渡された Cmd と 出力の path と 返した pid。

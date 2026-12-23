@@ -148,10 +148,12 @@ ports:
       mock: 渡した表だけを返す。表に無い名前は 無い と返す。Set・Unset は その表を書き換える (機体の環境変数は 読まず 変えない)。名前と値の誤りは real と同じ。
     - name: FS
       does: 宣言した根の下の file を読む・書く・一覧する。
-      methods: [ReadFile, WriteFile, ReadDir, Stat, Remove, Open, AppendFile, OverwriteAt, TryLock, MkdirAll, Lstat, Rename, RemoveAll, Symlink, Readlink]
+      methods: [ReadFile, WriteFile, ReadDir, Stat, Remove, Open, AppendFile, CreateExclusive, OverwriteAt, TryLock, MkdirAll, Lstat, Rename, RemoveAll, Symlink, Readlink]
       rule: >
         根の外の path は 誤り (Rename は 両方の path)。IOFS(FS) は io/fs.FS として読ませる (io/fs を受ける値の関数へ渡す)。
         Open は 読むだけの io.ReadCloser (stream で読む)。AppendFile は 無ければ作り 末尾に足す。Lstat は symlink を辿らず FileInfo.IsSymlink で名乗る。
+        CreateExclusive(path, data) は path に何も無い時だけ file を作って書く (O_EXCL)。作った = true / 既に在る (file・dir・symlink。先の無い symlink も) = false・nil で触らない / 作れない = false と誤り / 作ったが書き切れない = true と誤り (file は残る)。
+        親の dir は 無ければ作る。同時に呼んだ process のうち true は 1 つだけ。作る事と書く事は 1 つの操作でない = 他の process は 書きかけを読みうる。
         OverwriteAt(path, off, data) は 既に在る普通の file の off から len(data) bytes を その場で上書きし fsync してから返す (pwrite)。file を 作らず・伸ばさず・切り詰めず、実体 (FileInfo.ID) と権限を変えない
         (別の process が 開いたままの file を直す時に使う = Rename の付け替えでは その process の fd が 古い実体に残る)。symlink は 根の中で辿る。
         無い path は fs.ErrNotExist (作らない。親の dir も作らない)。dir と 普通の file でない物 (named pipe・socket・device) は 誤り (開いて止まらない)。
@@ -188,8 +190,8 @@ ports:
         TryLock の印は 木が持つ (実体の識別ごと)。他の保持者は 同じ木の View (DefaultView 等) か 同じ FS の TryLock で作り unlock で外す。SetLockErr(path, err) で その path の TryLock を 測れない にする (nil で戻す。file は作らない)。
         TryLock と 効いた unlock (Unlock) を 呼んだ FS に記録する。
     - name: Proc
-      does: 宣言した名前の program を起こし 結果を返す。この process を 宣言した program で置き換える。待たずに 切り離した子を起こす。
-      methods: [Run, LookPath, Exec, Start]
+      does: 宣言した名前の program を起こし 結果を返す。この process を 宣言した program で置き換える。待たずに 切り離した子を起こす。番号で名指した process か process group へ signal を送る。
+      methods: [Run, LookPath, Exec, Start, Signal, SignalGroup]
       rule: >
         Cmd.KillGroup が true なら 子を 新しい process group で起こし ctx が終わった時 group 全体 (孫まで) へ SIGTERM、Cmd.KillGrace (0 なら 5s) の後に まだ居れば SIGKILL を送る。
         false なら 今までどおり 子だけを止める。ctx の終わりで止めた時は Result.Killed = true で 誤りは ctx の誤りを包む (子が自分で終えた時は Killed = false)。
@@ -228,8 +230,14 @@ ports:
         out は real の FS (NewFS 等・RunTool の FS・Workdir の FS) に限る (子へ渡す OS の file が要る)。path は out の根の中 (根の外は 誤り)。
         環境変数は Run の子と同じ組み方。使う field は Name・Args・Env・Unset・Dir。Stdin・StdinReader・StdoutLimit・KillGroup・KillGrace・NewSession・Stdout・Stderr・OnStart・BeforeKill を渡すのは 誤り (子を起こさない。pid は 戻り値で返る)。
         子の終わりは 親の中で待って片付ける (zombie を残さない)。unix でない OS では 誤り。宣言に無い名前は ErrUndeclaredProgram (RunTool の Proc も同じ)。
+        Signal(pid, sig) は 番号 pid の process 1 つへ sig を送る。居ない = os.ErrProcessDone / 送る権限が無い = fs.ErrPermission / 番号か signal の誤り = fs.ErrInvalid (送らない) を分ける。
+        番号の誤り = 1 以下 (0・負・group 1 は OS が group や 全ての process と読む。process 1 は機体の最初の process) と 32 bit を越える番号。signal の誤り = nil・0 (居るかは SysInfo.PidAlive)・syscall.Signal でない物・64 を越える番号。
+        nil は 送れた だけを言う (相手が止まったとは限らない)。番号は 使い回される = 送る直前に 同じ process かを 呼び手が確かめる。
+        SignalGroup(pgid, sig) は group の全員へ送る (pgid は 正の番号)。誤りの分け方は Signal と同じ。nil は 1 つ以上へ送れた事。darwin は 終わったが待たれていない process だけの group に 権限が無い を返す。Run の子の group を ctx で止めるのは Cmd.KillGroup。
+        unix でない OS では 誤り。RunTool の Proc は 送らず ErrUndeclaredProgram (宣言は program の名前だけで 送る相手を書く所が無い)。
       mock: Exec は Cmd を記録し (Execs で読める) 置き換えた事として nil を返す (real は戻らない)。宣言に無い名前・使わない field の誤りは real と同じ。
         Start は Cmd と path を記録し (Starts で読める) out の path の file を 無ければ作り (AppendFile で 空を足す) 決めた pid (1001 から 呼んだ順に 1 ずつ) を返す。誤りの組は real と同じ。
+        Signal は WithSignal(fn)、SignalGroup は WithGroupSignal(fn) の関数で答え (nil = 届いた。居ない・権限が無い は fn が os.ErrProcessDone・fs.ErrPermission を返す) 届いた番号と signal を Signals で返す。宣言していなければ 誤り (居ない とも 届いた とも言わない)。番号と signal の誤りは real と同じ。
         起こされた Cmd (引数・Stdin・Env・Unset・Dir・KillGroup・KillGrace・NewSession・Stdout・Stderr) を記録し (親の環境変数は読まない) 決めた結果を返す。
         Cmd.Stdout・Cmd.Stderr が在れば 決めた結果の Stdout・Stderr を その writer へ書き Result では 空にする (real と同じ形)。ctx を受ける関数を宣言でき ctx が終わった時は Killed = true と ctx の誤りを返す (実の process・実時間を使わない)。LookPath は 渡した path を返す (渡していない名前は 見つからない誤り)。
         StdinReader は Cmd の儘 宣言の関数へ渡る (関数が読む)。Result.Usage は 宣言の関数が返した値の儘 (宣言しなければ Known = false)。Stdin と一緒に渡すのは real と同じ誤り。
@@ -243,17 +251,19 @@ ports:
       mock: memory の上の木。FS も memory の上。
     - name: SysInfo
       does: 動いている機体と process の値を返す (host の名前・home の dir・process の番号・この process の実行 file・標準入力が端末か)。
-      methods: [Hostname, HomeDir, ConfigDir, CacheDir, Getwd, Executable, Pid, Ppid, PidAlive, IsTTY]
+      methods: [Hostname, HomeDir, ConfigDir, CacheDir, Getwd, Executable, Pid, Ppid, Uid, PidAlive, IsTTY, IsStdoutTTY, IsStderrTTY]
       rule: >
         Hostname・HomeDir・ConfigDir (user の設定の置き場)・CacheDir (user の cache の置き場)・Getwd (process の今の作業 dir)・Executable (この process の実行 file の path) は 引けなければ 誤りを返す (空の文字で黙らない)。
+        IsStdoutTTY・IsStderrTTY は 標準出力・標準誤りを IsTTY と同じ見方で答える。
         IsTTY は 標準入力が 端末か (端末の属性を ioctl で読める = isatty)。/dev/null などの 端末でない文字 device は false。
         端末の ioctl を持たない OS (darwin・BSD・linux の外) では 文字 device かで答える。
         PidAlive(pid) は 番号 pid の process が居るかを (alive, err) で返す。居る = true・nil (他の user の process も) / 居ない = false・nil / 測れない = err が在る。3 つを混ぜない。何も送らない (signal 0)。
         pid が 0 以下 (group への signal の番号) か 32 bit を越える は 測れない (誤り)。終わったが 親が待ち終えていない process (zombie) は 居る。
         番号は 使い回される = 居る は 前に記録した process と同じとは限らない (持ち主が生きている間だけ握る印は FS.TryLock を使う)。unix でない OS では 測れない (誤り)。
+        Uid は この process を動かしている user の番号 (実 uid)。0 は root、uid を持たない OS では -1。実効 uid (os.Geteuid) は 持たない。
         Ppid は 親の process の番号。lint-go が SysInfo を通せと言って落とす呼び出し (os.Hostname・Getpid・Getppid・Getwd・UserHomeDir・UserConfigDir・UserCacheDir) は 全て この口に受け先を持つ。
       mock: >
-        渡した値を返す。渡していない値は 誤り (Hostname・HomeDir・ConfigDir・CacheDir・Getwd・Executable) か 0・false。
+        渡した値を返す。渡していない値は 誤り (Hostname・HomeDir・ConfigDir・CacheDir・Getwd・Executable) か 0・false。Uid の 0 は root を表す = root かで分かれる code の test は 必ず渡す。
         PidAlive は 渡した組で答える (AlivePids = 居る番号、UnknownPids = 測れない番号、他は 居ない)。AlivePids が nil なら 渡していない = 誤り (誰も居ない は 空の slice)。自分の Pid は いつも居る。
         SetPidAlive(pid, alive) で 途中から変える。番号の誤りは real と同じ。
     - name: Session

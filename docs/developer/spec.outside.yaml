@@ -231,6 +231,27 @@ cases:
       起こせない時は OnStart 0 回。mock: pid は 2001・2002。関数が見る ctx は BeforeKill が戻った後に終わる。ctx を見ずに戻っても Killed なら BeforeKill 1 回。
       Exec・Start に OnStart か BeforeKill を渡すと real と mock で 誤り。
 
+  - id: TC-OUT-PROC-SIGNAL
+    requirement: REQ-OUT-CONTRACT
+    behavior: Signal は 番号で名指した process 1 つへ、SignalGroup は group の全員へ signal を送り 居ない・権限が無い・番号か signal の誤り を分けて返す。
+    input: >
+      real と mock の Signal と SignalGroup に同じ組 = 番号が 1・0・負・32 bit を越える (2^32+自分の番号 を含む) / signal が nil・0・負・65・syscall.Signal でない物
+      (real で使う signal は 既定で無視される SIGURG だけ = 確かめが壊れても 他の process を止めない)。
+      real = test が起こした子へ SIGTERM / 待ち終えた子 / root の process へ SIGURG (darwin で root でない時) / 孫を持つ子の group へ SIGTERM / 消えた group / OS の誤り (ESRCH・EPERM・EINVAL) の読み替え。
+      mock = WithSignal・WithGroupSignal の関数が nil・os.ErrProcessDone・fs.ErrPermission・他の誤りを返す / 関数の中で SetPidAlive(false) / 宣言しない。RunTool の Proc。
+    expect: >
+      番号と signal の誤りは fs.ErrInvalid に当たり 居ない・権限が無い に当たらない。子は SIGTERM で終わる (10 秒で切る)。待ち終えた子と消えた group は os.ErrProcessDone。root の process は fs.ErrPermission。group は 子も孫も止まる。
+      mock は 届いた分だけ Signals に順に残り 全ての呼び出しが Calls に残る。宣言しなければ 3 つの どれにも当たらない誤り。RunTool の Proc は ErrUndeclaredProgram で 中の Proc を呼ばない。
+
+  - id: TC-OUT-FS-CREATEEXCL
+    requirement: REQ-OUT-CONTRACT
+    behavior: CreateExclusive は path に何も無い時だけ file を作り 作った・既に在る・作れない を分けて返す。
+    input: >
+      real と mock に同じ組 = 無い path (親の dir も無い) / 同じ path へ 2 度目 / 在る file・dir・根・symlink・先の無い symlink・根の外を指す symlink / 親が file / 根の外の path / 消した後 / RunTool の fs_roots の外。
+      real = 16 の goroutine が 同じ path へ同時に呼ぶ。
+    expect: >
+      無い path は true で 中身と FS の権限を持つ。在る物は false・誤り無しで 中身が変わらない (symlink の先を作らない)。親が file・根の外は false と誤り。消した後は true。同時の 16 のうち true は 1 つ。
+
   - id: TC-OUT-SESSION-DETACH
     requirement: REQ-OUT-CONTRACT
     behavior: Detach の後 この process の標準出力・標準誤りは out の file の末尾へ行き 標準入力は EOF、SIGHUP で終わらない。mock は 記録し file を作る。
@@ -241,9 +262,9 @@ cases:
 
   - id: TC-OUT-SYSINFO-ISTTY
     requirement: REQ-OUT-CONTRACT
-    behavior: real の IsTTY は 標準入力が /dev/null・pipe なら false、疑似端末 (script(1) が開く pty) なら true。
+    behavior: real の IsTTY・IsStdoutTTY・IsStderrTTY は 標準入力・標準出力・標準誤りが それぞれ /dev/null・pipe なら false、疑似端末 (script(1) が開く pty) なら true。
     input: この test の実行 file を子として 標準入力 = /dev/null・pipe で起こす / script(1) の下で起こす (darwin = script -q /dev/null <cmd>、linux = script -qc <cmd> /dev/null)
-    expect: /dev/null と pipe は false。pty は true。
+    expect: /dev/null と pipe は false。pty は 3 つとも true。pty の中で 標準出力だけ・標準誤りだけを pipe にすると その 1 つだけが false。
 
   - id: TC-OUT-PROC-STREAM
     requirement: REQ-OUT-CONTRACT
@@ -295,8 +316,8 @@ cases:
   - id: TC-OUT-SYSINFO-MOCK
     requirement: REQ-OUT-MOCK
     behavior: mock の SysInfo は 渡した値だけを返す。渡していない Hostname・HomeDir・ConfigDir・CacheDir・Getwd・Executable は 誤り。
-    input: host の名前・home の dir・process の番号・端末か の値 / 何も渡さない mock
-    expect: 返る値が入力に一致する。何も渡さない mock の Hostname・HomeDir・ConfigDir・CacheDir・Getwd・Executable は 誤り、Pid・Ppid は 0、IsTTY は false。機体の値は 結果に現れない。
+    input: host の名前・home の dir・process の番号・user の番号・端末か の値 / 何も渡さない mock
+    expect: 返る値が入力に一致する。何も渡さない mock の Hostname・HomeDir・ConfigDir・CacheDir・Getwd・Executable は 誤り、Pid・Ppid・Uid は 0、IsTTY・IsStdoutTTY・IsStderrTTY は false。機体の値は 結果に現れない。
 
   - id: TC-OUT-IDGEN-MOCK
     requirement: REQ-OUT-MOCK
@@ -469,7 +490,7 @@ cases:
     requirement: REQ-OUT-CONTRACT
     behavior: 口ごとの契約の test を real と mock の両方に掛け 両方が通る。
     input: 口ごとの契約 (例 Clock = Now は戻らない / FS = 書いた中身が読める・根の外は誤り / Env = 無い名前は 無い /
-      SysInfo = Hostname・HomeDir・ConfigDir・CacheDir・Getwd・Executable は 空でない値か 誤り・real の Executable は 在る file・Pid は 正の数・Ppid は 0 以上 (mock は 渡した値) /
+      SysInfo = Hostname・HomeDir・ConfigDir・CacheDir・Getwd・Executable は 空でない値か 誤り・real の Executable は 在る file・Pid は 正の数・Ppid は 0 以上・Uid は 0 以上 (real は os.Getuid と同じ) (mock は 渡した値) /
       IdGen = 続けて呼んだ ID は 互いに違い 空でない /
       Random = Read は p を全部埋め n=len(p)・誤り無し、続けて読んだ 32 byte は 互いに違う /
       Proc = Stdin が子 process の標準入力に届き 無ければ空 /

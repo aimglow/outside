@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -318,7 +319,10 @@ func sysInfoContract(t *testing.T, s outside.SysInfo) {
 	if ppid := s.Ppid(); ppid < 0 {
 		t.Errorf("Ppid = %d (want 0 以上)", ppid)
 	}
-	_ = s.IsTTY()
+	if uid := s.Uid(); uid < 0 && runtime.GOOS != "windows" {
+		t.Errorf("Uid = %d (want 0 以上)", uid)
+	}
+	_, _, _ = s.IsTTY(), s.IsStdoutTTY(), s.IsStderrTTY()
 }
 
 func TestContract_TC_OUT_CONTRACT_SysInfo(t *testing.T) {
@@ -330,15 +334,25 @@ func TestContract_TC_OUT_CONTRACT_SysInfo(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Executable = %v", err)
 		}
+		if got := outside.NewSysInfo().Uid(); got != os.Getuid() {
+			t.Errorf("Uid = %d (want %d)", got, os.Getuid())
+		}
 		if st, err := os.Stat(exe); err != nil || st.IsDir() {
 			t.Errorf("Executable = %s が file として在らない: %v", exe, err)
 		}
 	})
 	t.Run("mock", func(t *testing.T) {
-		s := outsidemock.NewSysInfo(outsidemock.SysInfoValues{Hostname: "host-a", HomeDir: "/home/a", Pid: 4242})
+		s := outsidemock.NewSysInfo(outsidemock.SysInfoValues{Hostname: "host-a", HomeDir: "/home/a", Pid: 4242, Uid: 501})
 		sysInfoContract(t, s)
 		if pid := s.Pid(); pid != 4242 {
 			t.Errorf("mock の Pid = %d (want 渡した 4242)", pid)
+		}
+		tty := outsidemock.NewSysInfo(outsidemock.SysInfoValues{IsStdoutTTY: true})
+		if tty.IsTTY() || !tty.IsStdoutTTY() || tty.IsStderrTTY() || !outsidemock.NewSysInfo(outsidemock.SysInfoValues{IsStderrTTY: true}).IsStderrTTY() {
+			t.Error("mock の IsTTY・IsStdoutTTY・IsStderrTTY が 渡した値でない")
+		}
+		if uid := s.Uid(); uid != 501 {
+			t.Errorf("mock の Uid = %d (want 渡した 501)", uid)
 		}
 		// 渡していない値は 誤り (空で黙らない) も 契約の内。
 		sysInfoContract(t, outsidemock.NewSysInfo(outsidemock.SysInfoValues{Pid: 1}))

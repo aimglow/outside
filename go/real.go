@@ -17,6 +17,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/aimglow/outside/go/internal/rule"
@@ -344,6 +345,35 @@ func (f realFS) AppendFile(p string, data []byte) error {
 }
 
 // OverwriteAt は 開く前に 普通の file かを見る (named pipe を書く形で開くと 読み手が来るまで止まる)。長さは 開いた file で見る。
+func (f realFS) CreateExclusive(p string, data []byte) (bool, error) {
+	r, c, err := f.open(p)
+	if err != nil {
+		return false, err
+	}
+	defer r.Close()
+	if c == "." {
+		return false, nil // 根は いつも在る。
+	}
+	if err := f.mkdirAll(r, path.Dir(c)); err != nil {
+		return false, err
+	}
+	file, err := r.OpenFile(c, os.O_CREATE|os.O_EXCL|os.O_WRONLY, f.filePerm)
+	if errors.Is(err, fs.ErrExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if file, err = f.fixNew(file); err != nil {
+		return true, err
+	}
+	if _, err := file.Write(data); err != nil {
+		file.Close()
+		return true, err
+	}
+	return true, file.Close()
+}
+
 func (f realFS) OverwriteAt(p string, off int64, data []byte) error {
 	r, c, err := f.open(p)
 	if err != nil {
@@ -619,6 +649,8 @@ func (realSysInfo) Pid() int { return os.Getpid() }
 
 func (realSysInfo) Ppid() int { return os.Getppid() }
 
+func (realSysInfo) Uid() int { return os.Getuid() }
+
 func (realSysInfo) PidAlive(pid int) (bool, error) {
 	if err := rule.CheckPid(pid); err != nil {
 		return false, err
@@ -630,7 +662,11 @@ func (realSysInfo) PidAlive(pid int) (bool, error) {
 	return alive, nil
 }
 
-func (realSysInfo) IsTTY() bool { return stdinIsTerminal() }
+func (realSysInfo) IsTTY() bool { return isTerminal(os.Stdin) }
+
+func (realSysInfo) IsStdoutTTY() bool { return isTerminal(os.Stdout) }
+
+func (realSysInfo) IsStderrTTY() bool { return isTerminal(os.Stderr) }
 
 type realRandom struct{}
 
@@ -774,6 +810,30 @@ func (p realProc) LookPath(name string) (string, error) {
 		return "", fmt.Errorf("outside: program %s (%s) が見つからない: %w: %v", name, file, exec.ErrNotFound, err)
 	}
 	return file, nil
+}
+
+// Signal は 番号と signal を確かめてから 送る (0 と負の番号は process の group や 全ての process を指すので 必ず先に落とす)。
+func (realProc) Signal(pid int, sig os.Signal) error {
+	return sendChecked("process", pid, sig, sendSignal)
+}
+
+// SignalGroup は Signal と同じ確かめの後 group の全員へ送る。
+func (realProc) SignalGroup(pgid int, sig os.Signal) error {
+	return sendChecked("process group", pgid, sig, sendGroupSignal)
+}
+
+func sendChecked(what string, n int, sig os.Signal, send func(int, syscall.Signal) error) error {
+	if err := rule.CheckTarget(n); err != nil {
+		return err
+	}
+	s, err := rule.CheckSignal(sig)
+	if err != nil {
+		return err
+	}
+	if err := send(n, s); err != nil {
+		return fmt.Errorf("outside: %s %d へ %s を送れない: %w", what, n, s, err)
+	}
+	return nil
 }
 
 // Exec は この process を 宣言した program で置き換える。成功すれば 戻らない。

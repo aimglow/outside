@@ -123,6 +123,11 @@ type FS interface {
 	Open(path string) (io.ReadCloser, error)
 	// AppendFile は file の末尾に data を足す。file が無ければ作り 親の dir が無ければ作る。
 	AppendFile(path string, data []byte) error
+	// CreateExclusive は path に何も無い時だけ 新しい file を作って data を書く (O_EXCL)。親の dir が無ければ作る。
+	// 作った = true / 既に在る = false で err が nil (触らない。file・dir・symlink (先が無くても) の どれでも 在る)。
+	// 同時に呼んだ process のうち true を受けるのは 1 つだけ。作る事と書く事は 1 つの操作ではない = 他の process は 書きかけを読みうる。
+	// true と誤りが一緒に返れば 作ったが書き切れていない (file は残る)。false と誤りは 作れなかった。
+	CreateExclusive(path string, data []byte) (created bool, err error)
 	// OverwriteAt は 既に在る普通の file の off から len(data) bytes を その場で上書きし fsync してから返す。
 	// file を 作らず・伸ばさず・切り詰めず、実体 (FileInfo.ID) と権限を変えない (別の process が開いたままの file を直す時に使う)。
 	// 無い path は fs.ErrNotExist。dir・普通の file でない物・off が負・off+len(data) が今の file 長を越える は 誤りで 1 byte も書かない。
@@ -180,8 +185,13 @@ type SysInfo interface {
 	// pid が 0 以下か 32 bit を越える時と unix でない OS では 測れない。
 	// 番号は 使い回される = 居る は 前に記録した process と同じとは限らない (持ち主が生きている間だけ握る印は FS.TryLock)。
 	PidAlive(pid int) (alive bool, err error)
+	// Uid は この process を動かしている user の番号 (os.Getuid = 実 uid) を返す。0 は root。uid を持たない OS (windows) では -1。
+	Uid() int
 	// IsTTY は 標準入力が 端末か (端末の属性を読める = isatty) を返す。/dev/null と pipe は false。
 	IsTTY() bool
+	// IsStdoutTTY・IsStderrTTY は 標準出力・標準誤りが 端末かを IsTTY と同じ見方で返す。
+	IsStdoutTTY() bool
+	IsStderrTTY() bool
 }
 
 // IdGen は 新しい ID を返す。
@@ -303,6 +313,16 @@ type Proc interface {
 	// 子の標準入力は 無し、標準出力と標準誤りは out の path の file の末尾へ足す (無ければ out の権限で作る)。out は real の FS に限る。
 	// 使う field は Name・Args・Env・Unset・Dir。他の field を渡すのは 誤り (子を起こさない)。unix でない OS では 誤り。
 	Start(cmd Cmd, out FS, path string) (pid int, err error)
+	// Signal は 番号 pid の process 1 つへ sig を送る。誤りは 3 つを分ける:
+	// 居ない = os.ErrProcessDone / 送る権限が無い = fs.ErrPermission / 番号か signal の誤り = fs.ErrInvalid (送らない)。
+	// 番号の誤り = 1 以下と 32 bit を越える番号。signal の誤り = nil・0 (居るかは SysInfo.PidAlive)・syscall.Signal でない物・64 を越える番号。
+	// nil は 送れた だけを言う = 相手が止まったとは限らない (無視も 後始末もできる。終わりは SysInfo.PidAlive で見る)。
+	// 番号は 使い回される = 前に記録した番号へ送る時は 送る直前に 同じ process かを 呼び手が確かめる。
+	// unix でない OS では 誤り。RunTool の Proc は 送らず ErrUndeclaredProgram (宣言に 相手を書く所が無い)。
+	Signal(pid int, sig os.Signal) error
+	// SignalGroup は 番号 pgid の process group の全員へ sig を送る。誤りの分け方は Signal と同じ (pgid は 正の番号で渡す)。
+	// nil は 1 つ以上へ送れた事を言う。darwin は 終わったが待たれていない process だけの group に 権限が無い を返す。
+	SignalGroup(pgid int, sig os.Signal) error
 }
 
 // Session は この process を 端末から切り離す (端末の pane が消えても 仕事を続ける)。

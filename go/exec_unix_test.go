@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -20,6 +21,10 @@ func init() {
 	helperExtra["exec-into"] = helperExecInto
 	helperExtra["exec-report"] = helperExecReport
 	helperExtra["istty"] = func([]string) { fmt.Print(outside.NewSysInfo().IsTTY()) }
+	helperExtra["istty3"] = func(args []string) {
+		s := outside.NewSysInfo()
+		_ = os.WriteFile(args[0], []byte(fmt.Sprint(s.IsTTY(), s.IsStdoutTTY(), s.IsStderrTTY())), 0o644)
+	}
 }
 
 func helperExecInto([]string) {
@@ -58,6 +63,30 @@ func TestProcExec_TC_OUT_PROC_EXEC_real(t *testing.T) {
 	want := before + " A=1 B=false C=3"
 	if got := stdout.String(); got != want {
 		t.Errorf("置き換わった後 = %q (want %q = 同じ pid・A を継ぎ・B を外し・C を足す)", got, want)
+	}
+}
+
+// 3 つを別々に見る: pty の中の shell で 標準出力か標準誤りだけを pipe にする。
+func TestSysInfoIsTTY_TC_OUT_SYSINFO_ISTTY_each(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(testDir(t), "out")
+	for _, c := range []struct{ redirect, want string }{
+		{"", "true true true"}, {"| cat", "true false true"}, {"2>&1 >/dev/tty | cat", "true true false"}, {"</dev/null", "false true true"},
+	} {
+		line := fmt.Sprintf("'%s' outside-helper istty3 '%s' %s", self, out, c.redirect)
+		pty := exec.Command("script", "-q", "/dev/null", "sh", "-c", line)
+		if runtime.GOOS == "linux" {
+			pty = exec.Command("script", "-qc", line, "/dev/null")
+		}
+		if b, err := pty.CombinedOutput(); err != nil {
+			t.Fatalf("%s: %v: %s", line, err, b)
+		}
+		if got, err := os.ReadFile(out); err != nil || string(got) != c.want {
+			t.Errorf("%q の 標準入力・標準出力・標準誤り = %s, %v (want %s)", c.redirect, got, err, c.want)
+		}
 	}
 }
 

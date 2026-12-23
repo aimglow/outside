@@ -557,6 +557,37 @@ func (f *FS) AppendFile(p string, data []byte) error {
 	return f.write("append", c, data, true)
 }
 
+// CreateExclusive は path に何も無い時だけ file を置く。在る物 (file・dir・symlink) には触らず false を返す (real と同じ)。
+func (f *FS) CreateExclusive(p string, data []byte) (bool, error) {
+	f.record("CreateExclusive", p)
+	c, err := rule.CleanRel(p)
+	if err != nil {
+		return false, err
+	}
+	if c == "." {
+		return false, nil
+	}
+	f.st.mu.Lock()
+	defer f.st.mu.Unlock()
+	parent, err := f.resolve(path.Dir(c), true)
+	if err != nil {
+		return false, err
+	}
+	if err := f.mkdirAll(parent); err != nil {
+		return false, err
+	}
+	r := path.Join(parent, path.Base(c))
+	_, isFile := f.st.files[r]
+	_, isLink := f.st.links[r]
+	if isFile || isLink || f.st.dirs[r] {
+		return false, nil
+	}
+	if err := f.put(r, data); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 // OverwriteAt は 既に在る file の中身を その場で上書きする。長さ・識別・権限は変えない。誤りの組は real と同じ。記録の Args は path と off。
 func (f *FS) OverwriteAt(p string, off int64, data []byte) error {
 	f.record("OverwriteAt", p, strconv.FormatInt(off, 10))

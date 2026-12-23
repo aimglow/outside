@@ -291,6 +291,14 @@ func (f limitFS) WriteFile(p string, data []byte) error {
 	return f.inner.WriteFile(c, data)
 }
 
+func (f limitFS) CreateExclusive(p string, data []byte) (bool, error) {
+	c, err := f.check(p)
+	if err != nil {
+		return false, err
+	}
+	return f.inner.CreateExclusive(c, data)
+}
+
 func (f limitFS) ReadDir(p string) ([]DirEntry, error) {
 	c, err := f.check(p)
 	if err != nil {
@@ -435,6 +443,16 @@ func (p limitProc) Start(cmd Cmd, out FS, path string) (int, error) {
 		return 0, fmt.Errorf("%w: %s", ErrUndeclaredProgram, cmd.Name)
 	}
 	return p.inner.Start(cmd, out, path)
+}
+
+// Signal は 送らない (宣言は program の名前だけで 送る相手の process を書く所が無い)。
+func (p limitProc) Signal(pid int, _ os.Signal) error {
+	return fmt.Errorf("%w: process %d への signal", ErrUndeclaredProgram, pid)
+}
+
+// SignalGroup は 送らない (理由は Signal と同じ)。
+func (p limitProc) SignalGroup(pgid int, _ os.Signal) error {
+	return fmt.Errorf("%w: process group %d への signal", ErrUndeclaredProgram, pgid)
 }
 
 func (p limitProc) LookPath(name string) (string, error) {

@@ -21,7 +21,12 @@ type SysInfoValues struct {
 	Executable string
 	Pid        int
 	Ppid       int
-	IsTTY      bool
+	// Uid は 渡さなければ 0 = root。root かで分かれる code の test は 必ず渡す。
+	Uid   int
+	IsTTY bool
+	// IsStdoutTTY・IsStderrTTY は 標準出力・標準誤りが端末か。
+	IsStdoutTTY bool
+	IsStderrTTY bool
 	// AlivePids は 居る process の番号。渡した組に無い番号は 居ない。nil なら 渡していない = PidAlive は 誤り (誰も居ない は 空の slice)。
 	// 自分の Pid は 入れなくても 居る。
 	AlivePids []int
@@ -144,7 +149,22 @@ func (s *SysInfo) Pid() int {
 	return s.v.Pid
 }
 
+func (s *SysInfo) Uid() int {
+	s.record("Uid")
+	return s.v.Uid
+}
+
 func (s *SysInfo) IsTTY() bool {
 	s.record("IsTTY")
 	return s.v.IsTTY
+}
+
+func (s *SysInfo) IsStdoutTTY() bool {
+	s.record("IsStdoutTTY")
+	return s.v.IsStdoutTTY
+}
+
+func (s *SysInfo) IsStderrTTY() bool {
+	s.record("IsStderrTTY")
+	return s.v.IsStderrTTY
 }

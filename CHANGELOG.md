@@ -479,3 +479,24 @@ exit = 0 違反なし / 1 違反あり / 3 読めない (判定不能)。
   - darwin は 更新時刻を 作成時刻より前へ直されると (touch -t・tar の展開・os.Chtimes) 作成時刻も そこまで下げ 戻さない = 実の作成より古く出る事がある。
   - mock: 置くまで 零の時刻 (WithClock でも埋めない)。`SetBirthTime(path, t)` で file と dir に (symlink は辿る)、`SetLinkBirthTime(path, t)` で symlink 自身に置く。値は 書き込み・SetModTime・clock で動かず Rename に付いて動き 作り直した path では 零に戻る。
 - 利用する側がやる事: 今の code は 直さなくてよい。FileInfo を 丸ごと比べる test (real と mock の突き合わせ等) は BirthTime が違いうる。FileInfo を field 名なしで組む code が在れば 直す。
+
+## go/v0.33.0 (2026-12-24)
+
+- go: Proc に `Signal(pid int, sig os.Signal) error` と `SignalGroup(pgid int, sig os.Signal) error` を足した。番号で名指した process 1 つ・process group の全員へ signal を送る。ccark #10533・#10518 の頼み。
+  - 居ない = os.ErrProcessDone / 送る権限が無い = fs.ErrPermission / 番号 (1 以下・32 bit を越える) か signal (nil・0 等) の誤り = fs.ErrInvalid で 送らない。errors.Is で分ける。pgid は 正の番号で渡す。
+  - nil は 送れた だけを言う (止まったかは SysInfo.PidAlive で見る)。番号は 使い回される = 送る直前に 同じ process かを 呼び手が確かめる。
+  - darwin は 終わったが待たれていない process だけの group に 権限が無い を返す。RunTool の Proc は 送らず ErrUndeclaredProgram。unix でない OS では 誤り。
+  - mock: `WithSignal(fn)`・`WithGroupSignal(fn)` で結果を決め、`Signals()` で 届いた番号と signal を読む (Group = group 宛)。宣言しなければ 誤り。
+- go: FS に `CreateExclusive(path string, data []byte) (created bool, err error)` を足した。path に何も無い時だけ file を作る (O_EXCL)。ccark #10518 の頼み。
+  - 既に在る (file・dir・symlink) = false で err が nil。触らない。同時に呼んだ process のうち true は 1 つだけ。親の dir は 無ければ作る。
+  - 作る事と書く事は 1 つの操作でない = 他の process は 書きかけを読みうる。true と誤りが一緒なら 作ったが書き切れていない (file は残る)。
+- go: SysInfo に `Uid() int` (os.Getuid。0 は root、uid を持たない OS では -1)・`IsStdoutTTY() bool`・`IsStderrTTY() bool` を足した。ccark #10533・#10518 の頼み。
+  - 実効 uid (os.Geteuid) の口は 無い。
+  - mock: `SysInfoValues` の `Uid`・`IsStdoutTTY`・`IsStderrTTY`。Uid は 渡さなければ 0 = root ∴ root かで分かれる code の test は 必ず渡す。
+- go: SysInfo.PidAlive の 番号の誤りも fs.ErrInvalid に当たる。
+- 利用する側がやる事: outside.Proc・outside.FS・outside.SysInfo を自前で実装している型は 上の口を足す (埋め込んだ型と outside の mock は 不要)。Proc を包む型は 包んだ先の機体や範囲へ 送るのが正しいかを決めてから足す (手元の Proc へ そのまま渡すと 別の機体の番号で 手元の process を撃ちうる)。
+
+## docs/v0.18.0 (2026-12-24)
+
+- docs: signal を送る `syscall.Kill(pid, sig)` の受け先を go の `Proc.Signal`・`Proc.SignalGroup` に、`os.Getuid` の受け先を go の `SysInfo` (`Uid`) に決めた (app-rules.md §2)。
+- 利用する側がやる事: `./scripts/sync-outside.sh docs docs/v0.18.0` で写しを替える。口は go/v0.33.0 から在る。

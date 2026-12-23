@@ -37,6 +37,20 @@ func detachProcess(null, out *os.File) error {
 // probePid は pid へ signal 0 (届くかだけを見る。何も送らない) を試す。
 func probePid(pid int) (bool, error) { return aliveOf(syscall.Kill(pid, 0)) }
 
+// sendSignal は pid へ sig を送る。
+func sendSignal(pid int, sig syscall.Signal) error { return sentOf(syscall.Kill(pid, sig)) }
+
+// sendGroupSignal は group pgid の全員へ sig を送る。
+func sendGroupSignal(pgid int, sig syscall.Signal) error { return sentOf(syscall.Kill(-pgid, sig)) }
+
+// sentOf は 居ない を os.ErrProcessDone へ読み替える。EPERM は そのまま fs.ErrPermission に当たる。
+func sentOf(err error) error {
+	if errors.Is(err, syscall.ESRCH) {
+		return os.ErrProcessDone
+	}
+	return err
+}
+
 // aliveOf は signal 0 の結果を 居る・居ない・測れない へ読み替える。EPERM は 送る権限の無い process が 居る。
 func aliveOf(err error) (bool, error) {
 	switch {

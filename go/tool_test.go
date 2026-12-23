@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -242,6 +243,15 @@ func TestRunTool_TC_OUT_RUNTOOL_OK(t *testing.T) {
 				// Exec も 宣言した program だけ (base の mock は 置き換えた事として nil)。
 				if err := s.Proc.Exec(outside.Cmd{Name: "toolx"}); err != nil {
 					t.Errorf("Exec(toolx) = %v", err)
+				}
+				if err := s.Proc.Signal(4242, syscall.SIGTERM); !errors.Is(err, outside.ErrUndeclaredProgram) {
+					t.Errorf("RunTool の Proc の Signal = %v (want ErrUndeclaredProgram)", err)
+				}
+				if err := s.Proc.SignalGroup(4242, syscall.SIGTERM); !errors.Is(err, outside.ErrUndeclaredProgram) {
+					t.Errorf("RunTool の Proc の SignalGroup = %v (want ErrUndeclaredProgram)", err)
+				}
+				if made, err := s.FS.CreateExclusive("other/new.txt", nil); made || !errors.Is(err, outside.ErrOutsideRoot) {
+					t.Errorf("fs_roots の外の CreateExclusive = %v, %v (want false・ErrOutsideRoot)", made, err)
 				}
 				if err := s.Proc.Exec(outside.Cmd{Name: "other"}); !errors.Is(err, outside.ErrUndeclaredProgram) {
 					t.Errorf("宣言に無い program で置き換えようとした: %v", err)
