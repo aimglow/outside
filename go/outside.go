@@ -124,6 +124,15 @@ type FS interface {
 	// 空の data は 同じ確かめの後 何も書かずに nil。確かめと書き込みの間に 他の process が file を縮めれば 書いた所まで伸びうる
 	// (縮める相手が居る file は 呼び手が排他を取る)。途中の I/O の誤りの後は 一部だけ書けている事がある。
 	OverwriteAt(path string, off int64, data []byte) error
+	// TryLock は path の file の排他の印を 待たずに試す。3 つを分けて返す:
+	// 取れた = ok が true (unlock が在る) / 他が握っている = ok が false で err が nil / 測れない = err が在る (握られているとも空いているとも言わない)。
+	// process を跨いで排他し、同じ process の 2 度目の TryLock (別の FS・symlink・hard link 越しも) とも排他する (印は file の実体に付く)。
+	// 守られるのは TryLock (と flock) を使う相手だけで 読み書きは止めない。
+	// file が無ければ FS の権限で空の file を作る (親の dir も)。在る file は 読むだけで開き 中身と権限を変えない。dir・普通の file でない物は 誤り。
+	// unlock は 1 回だけ効き (2 度目からは 何もしない) file を消さない。捨てても 印は外れない。process が終われば OS が外す。Proc の起こす子は 継がない。
+	// 印の付いた file を 消す・Rename で置き換えると 次の TryLock は 新しい実体に付き 排他が壊れる (lock の file は 消さない)。
+	// 待ちの周回と上限は 呼び手が Clock で決める。flock を持たない OS (darwin・linux・BSD の外) では 誤り。
+	TryLock(path string) (unlock func(), ok bool, err error)
 	// MkdirAll は path と その親の dir を 無ければ作る。在れば 何もしない。途中が file なら 誤り。
 	MkdirAll(path string) error
 	// Lstat は symlink を辿らずに見る。symlink は FileInfo.IsSymlink で名乗る。
@@ -161,6 +170,11 @@ type SysInfo interface {
 	Pid() int
 	// Ppid は 親の process の番号を返す。
 	Ppid() int
+	// PidAlive は 番号 pid の process が居るかを返す。何も送らない。3 つを分けて返す:
+	// 居る = true (他の user の process・終わったが 親が待ち終えていない process も) / 居ない = false で err が nil / 測れない = err が在る。
+	// pid が 0 以下か 32 bit を越える時と unix でない OS では 測れない。
+	// 番号は 使い回される = 居る は 前に記録した process と同じとは限らない (持ち主が生きている間だけ握る印は FS.TryLock)。
+	PidAlive(pid int) (alive bool, err error)
 	// IsTTY は 標準入力が 端末か (端末の属性を読める = isatty) を返す。/dev/null と pipe は false。
 	IsTTY() bool
 }

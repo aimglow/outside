@@ -34,6 +34,20 @@ func detachProcess(null, out *os.File) error {
 	return nil
 }
 
+// probePid は pid へ signal 0 (届くかだけを見る。何も送らない) を試す。
+func probePid(pid int) (bool, error) { return aliveOf(syscall.Kill(pid, 0)) }
+
+// aliveOf は signal 0 の結果を 居る・居ない・測れない へ読み替える。EPERM は 送る権限の無い process が 居る。
+func aliveOf(err error) (bool, error) {
+	switch {
+	case err == nil, errors.Is(err, syscall.EPERM):
+		return true, nil
+	case errors.Is(err, syscall.ESRCH):
+		return false, nil
+	}
+	return false, err
+}
+
 // execProcess は この process を file で置き換える (成功すれば 戻らない)。
 func execProcess(file string, argv, env []string) error {
 	return syscall.Exec(file, argv, env)

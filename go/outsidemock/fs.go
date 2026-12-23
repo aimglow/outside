@@ -23,7 +23,7 @@ import (
 type Tree map[string]string
 
 // FS は memory の上の木。disk を触らない。symlink の節 (Symlink で作る) を持つ。
-// 辿る操作 (ReadFile・WriteFile・AppendFile・OverwriteAt・ReadDir・Stat・Open・MkdirAll) は 根の中に解ける target だけを辿る
+// 辿る操作 (ReadFile・WriteFile・AppendFile・OverwriteAt・TryLock・ReadDir・Stat・Open・MkdirAll) は 根の中に解ける target だけを辿る
 // (相対の target は link の dir からの相対。絶対 path と 根の外へ出る target は ErrOutsideRoot。循環は 上限で誤り)。
 // Lstat・Remove・RemoveAll・Rename・Readlink は 最後の名前の symlink を辿らず link 自身を扱う (途中の dir の symlink は辿る)。
 // 新しく作る file と dir の権限は 作り方で決まる (NewFS = file 0644・dir 0755、NewPrivateFS = file 0600・dir 0700)。
@@ -48,6 +48,9 @@ type fsState struct {
 	clock  outside.Clock
 	// ids は file・dir・symlink の識別 (作った時に 新しい値。書き直し・Rename は保つ)。
 	ids map[string]outside.FileID
+	// locks は 握られている実体 (TryLock)。lockErrs は SetLockErr で決めた 解いた path → 誤り。
+	locks    map[outside.FileID]bool
+	lockErrs map[string]error
 }
 
 // mockDev は mock の識別の device。inode は 全ての mock の FS で 通しで配る
@@ -157,6 +160,9 @@ func newFS(tree Tree, filePerm, dirPerm fs.FileMode) (*FS, error) {
 		perms:  map[string]fs.FileMode{".": dirPerm},
 		mtimes: map[string]time.Time{},
 		ids:    map[string]outside.FileID{},
+
+		locks:    map[outside.FileID]bool{},
+		lockErrs: map[string]error{},
 	}
 	f := &FS{st: st, filePerm: filePerm, dirPerm: dirPerm}
 	f.fresh(".")
@@ -521,6 +527,68 @@ func (f *FS) OverwriteAt(p string, off int64, data []byte) error {
 	f.st.files[r] = out
 	f.touch(r)
 	return nil
+}
+
+// SetLockErr は path p の TryLock を err を包む誤り (測れない) にする。err が nil なら 元に戻す。
+// file が無くてもよい (symlink は 今の先へ辿る)。同じ木の View にも効く。
+func (f *FS) SetLockErr(p string, err error) error {
+	c, cerr := rule.CleanRel(p)
+	if cerr != nil {
+		return cerr
+	}
+	f.st.mu.Lock()
+	defer f.st.mu.Unlock()
+	r, rerr := f.resolve(c, true)
+	if rerr != nil {
+		return rerr
+	}
+	if err == nil {
+		delete(f.st.lockErrs, r)
+		return nil
+	}
+	f.st.lockErrs[r] = err
+	return nil
+}
+
+// TryLock は 実体 (識別) ごとの排他の印を 木に付ける。他の保持者は 同じ木の View か 同じ FS の TryLock で作り その unlock で外す。
+// 誤りの組は real と同じ。効いた unlock は Unlock と記録する。
+func (f *FS) TryLock(p string) (func(), bool, error) {
+	f.record("TryLock", p)
+	c, err := rule.CleanRel(p)
+	if err != nil {
+		return nil, false, err
+	}
+	f.st.mu.Lock()
+	defer f.st.mu.Unlock()
+	r, err := f.resolve(c, true)
+	if err != nil {
+		return nil, false, err
+	}
+	if err := f.st.lockErrs[r]; err != nil {
+		return nil, false, pathErr("lock", c, err)
+	}
+	if f.st.dirs[r] {
+		return nil, false, pathErr("lock", c, errors.New("普通の file でない"))
+	}
+	if _, ok := f.st.files[r]; !ok {
+		if err := f.write("lock", c, nil, false); err != nil {
+			return nil, false, err
+		}
+	}
+	id := f.st.ids[r]
+	if f.st.locks[id] {
+		return nil, false, nil
+	}
+	f.st.locks[id] = true
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			f.record("Unlock", p)
+			f.st.mu.Lock()
+			defer f.st.mu.Unlock()
+			delete(f.st.locks, id)
+		})
+	}, true, nil
 }
 
 func (f *FS) MkdirAll(p string) error {

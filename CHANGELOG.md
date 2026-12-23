@@ -450,3 +450,23 @@ exit = 0 違反なし / 1 違反あり / 3 読めない (判定不能)。
   - 確かめと書き込みは 1 つの操作ではない: 間に他の process が file を縮めれば 書いた所まで伸びうる (縮める相手が居る file は 呼び手が排他を取る)。途中の I/O の誤りの後は 一部だけ書けている事がある。
   - mock は 同じ誤りの組で Size・ID・Mode を保ち、WithClock の FS では ModTime が その今になる。RunTool の FS は fs_roots の外を止める。
 - 利用する側がやる事: outside.FS を自前で実装している型は OverwriteAt を足す (outside.FS を埋め込んだ型と outside の mock は 不要)。
+
+## go/v0.31.0 (2026-12-23)
+
+- go: FS に `TryLock(path string) (unlock func(), ok bool, err error)` を足した。file の排他の印 (flock) を 待たずに試す。ccark #10018 の頼み。
+  - 取れた = ok が true / 他が握っている = ok が false で err が nil / 測れない = err が在る。process を跨いで排他し 同じ process の 2 度目とも排他する (印は file の実体に付く = symlink・hard link 越しも同じ)。
+  - file が無ければ FS の権限で空の file を作る (親の dir も)。在る file は 読むだけで開き 中身・権限・時刻を変えない (0444 の file・他の user の 0644 の file にも掛かる)。dir・普通の file でない物は 誤り。
+  - unlock は 1 回だけ効き file を消さない。unlock を捨てても 印は process の終わりまで残る。process が終われば OS が外す。Proc の起こす子は 印を継がない。
+  - 印の付いた file を 消す・Rename で置き換えると 排他が壊れる。lock の file は 消さず 中身を書く時は WriteFile を使う。
+  - 待つ口と 共有の印 (LOCK_SH) は無い。flock を持たない OS (darwin・linux・BSD の外) では 誤り。
+  - mock: 他の保持者は 同じ木の View (`DefaultView()` 等) の TryLock で作り その unlock で外す。`SetLockErr(path, err)` で 測れない を起こす (nil で戻す)。TryLock と 効いた Unlock を記録する。
+- go: SysInfo に `PidAlive(pid int) (alive bool, err error)` を足した。番号 pid の process が居るか。ccark #10018 の頼み。
+  - 居る = true (他の user の process・親が待ち終えていない zombie も) / 居ない = false で err が nil / 測れない = err が在る。0 以下と 32 bit を越える番号・unix でない OS は 測れない。
+  - 番号は 使い回される = 居る は 前に記録した process と同じとは限らない。持ち主が生きている間だけ握る印には TryLock を使う。
+  - mock: `SysInfoValues.AlivePids` (居る番号の組)・`UnknownPids` (測れない番号)、`SetPidAlive(pid, alive)` で途中から変える。AlivePids が nil なら 渡していない = 誤り (誰も居ない は 空の slice)。自分の Pid は いつも居る。
+- 利用する側がやる事: outside.FS・outside.SysInfo を自前で実装している型は TryLock・PidAlive を足す (埋め込んだ型と outside の mock は 不要)。
+
+## docs/v0.17.0 (2026-12-23)
+
+- docs: file の排他 (`syscall.Flock`) の受け先を go の `FS.TryLock` に、他の process の生死 (`syscall.Kill(pid, 0)`) の受け先を go の `SysInfo.PidAlive` に決めた (app-rules.md §2・non-deterministic.md §1)。FS の監視のイベントは 今までどおり adapters/fs-watcher。
+- 利用する側がやる事: `./scripts/sync-outside.sh docs docs/v0.17.0` で写しを替える。口は go/v0.31.0 から在る。

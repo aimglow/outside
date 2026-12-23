@@ -151,7 +151,12 @@ func (f realFS) mkdirAll(r *os.Root, c string) error {
 // openForWrite は c を書くために開く。無ければ filePerm で作り 権限を当てる (新しく作った時だけ)。
 // flag は O_WRONLY に足す物 (O_TRUNC か O_APPEND)。c が 先の無い symlink なら 先を新しく作る。
 func (f realFS) openForWrite(r *os.Root, c string, flag int) (*os.File, error) {
-	file, err := r.OpenFile(c, os.O_WRONLY|os.O_CREATE|os.O_EXCL|flag, f.filePerm)
+	return f.openOrCreate(r, c, os.O_WRONLY|flag)
+}
+
+// openOrCreate は c を flag (読み書きの向きを含む) で開く。作り方の決めは openForWrite と同じ。
+func (f realFS) openOrCreate(r *os.Root, c string, flag int) (*os.File, error) {
+	file, err := r.OpenFile(c, os.O_CREATE|os.O_EXCL|flag, f.filePerm)
 	if err == nil {
 		return f.fixNew(file)
 	}
@@ -159,12 +164,12 @@ func (f realFS) openForWrite(r *os.Root, c string, flag int) (*os.File, error) {
 		return nil, err
 	}
 	// 何かが在る (file・dir・symlink)。在る file は 権限を変えずに開く。
-	file, err = r.OpenFile(c, os.O_WRONLY|flag, 0)
+	file, err = r.OpenFile(c, flag, 0)
 	if err == nil || !errors.Is(err, fs.ErrNotExist) {
 		return file, err
 	}
 	// 先の無い symlink: 辿った先を作る (先は 新しい file)。
-	file, err = r.OpenFile(c, os.O_WRONLY|os.O_CREATE|flag, f.filePerm)
+	file, err = r.OpenFile(c, os.O_CREATE|flag, f.filePerm)
 	if err != nil {
 		return nil, err
 	}
@@ -381,6 +386,50 @@ func overwriteOpen(file *os.File, c string, off int64, data []byte) error {
 	return file.Sync()
 }
 
+// heldLocks は この process が握っている lock の file。unlock を捨てた呼び手の file が GC で閉じて 印が外れるのを防ぐ。
+var heldLocks sync.Map // *os.File → struct{}
+
+// TryLock は 開く前に 普通の file かを見る (named pipe を開くと 相手が来るまで止まる)。在る file は 読むだけで開く (flock は 読む fd にも掛かる)。
+func (f realFS) TryLock(p string) (func(), bool, error) {
+	r, c, err := f.open(p)
+	if err != nil {
+		return nil, false, err
+	}
+	defer r.Close()
+	info, err := r.Stat(c)
+	switch {
+	case err == nil && !info.Mode().IsRegular():
+		return nil, false, &fs.PathError{Op: "lock", Path: c, Err: errors.New("普通の file でない")}
+	case err != nil && !errors.Is(err, fs.ErrNotExist):
+		return nil, false, err
+	}
+	if err := f.mkdirAll(r, path.Dir(c)); err != nil {
+		return nil, false, err
+	}
+	file, err := f.openOrCreate(r, c, os.O_RDONLY)
+	if err != nil {
+		return nil, false, err
+	}
+	ok, err := flockTry(file)
+	if err != nil || !ok {
+		file.Close()
+		if err != nil {
+			err = &fs.PathError{Op: "lock", Path: c, Err: err}
+		}
+		return nil, false, err
+	}
+	heldLocks.Store(file, struct{}{})
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			// 閉じる前に外す: 起こしかけの子が 同じ file を一時 握っていても その場で外れる。
+			flockRelease(file)
+			file.Close()
+			heldLocks.Delete(file)
+		})
+	}, true, nil
+}
+
 func (f realFS) MkdirAll(p string) error {
 	r, c, err := f.open(p)
 	if err != nil {
@@ -569,6 +618,17 @@ func (realSysInfo) Executable() (string, error) {
 func (realSysInfo) Pid() int { return os.Getpid() }
 
 func (realSysInfo) Ppid() int { return os.Getppid() }
+
+func (realSysInfo) PidAlive(pid int) (bool, error) {
+	if err := rule.CheckPid(pid); err != nil {
+		return false, err
+	}
+	alive, err := probePid(pid)
+	if err != nil {
+		return false, fmt.Errorf("outside: process %d が居るかを測れない: %w", pid, err)
+	}
+	return alive, nil
+}
 
 func (realSysInfo) IsTTY() bool { return stdinIsTerminal() }
 

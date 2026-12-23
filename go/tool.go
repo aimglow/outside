@@ -348,6 +348,14 @@ func (f limitFS) OverwriteAt(p string, off int64, data []byte) error {
 	return f.inner.OverwriteAt(c, off, data)
 }
 
+func (f limitFS) TryLock(p string) (func(), bool, error) {
+	c, err := f.check(p)
+	if err != nil {
+		return nil, false, err
+	}
+	return f.inner.TryLock(c)
+}
+
 func (f limitFS) MkdirAll(p string) error {
 	c, err := f.check(p)
 	if err != nil {

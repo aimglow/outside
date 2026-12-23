@@ -208,6 +208,7 @@ func TestRunTool_TC_OUT_RUNTOOL_OK(t *testing.T) {
 					"Open":        func() error { _, err := s.FS.Open("other/no.txt"); return err },
 					"AppendFile":  func() error { return s.FS.AppendFile("other/no.txt", []byte("x")) },
 					"OverwriteAt": func() error { return s.FS.OverwriteAt("other/no.txt", 0, []byte("x")) },
+					"TryLock":     func() error { _, _, err := s.FS.TryLock("other/l"); return err },
 					"MkdirAll":    func() error { return s.FS.MkdirAll("other/d") },
 					"Lstat":       func() error { _, err := s.FS.Lstat("other/no.txt"); return err },
 					"RemoveAll":   func() error { return s.FS.RemoveAll("other") },

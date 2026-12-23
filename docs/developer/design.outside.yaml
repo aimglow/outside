@@ -148,7 +148,7 @@ ports:
       mock: 渡した表だけを返す。表に無い名前は 無い と返す。Set・Unset は その表を書き換える (機体の環境変数は 読まず 変えない)。名前と値の誤りは real と同じ。
     - name: FS
       does: 宣言した根の下の file を読む・書く・一覧する。
-      methods: [ReadFile, WriteFile, ReadDir, Stat, Remove, Open, AppendFile, OverwriteAt, MkdirAll, Lstat, Rename, RemoveAll, Symlink, Readlink]
+      methods: [ReadFile, WriteFile, ReadDir, Stat, Remove, Open, AppendFile, OverwriteAt, TryLock, MkdirAll, Lstat, Rename, RemoveAll, Symlink, Readlink]
       rule: >
         根の外の path は 誤り (Rename は 両方の path)。IOFS(FS) は io/fs.FS として読ませる (io/fs を受ける値の関数へ渡す)。
         Open は 読むだけの io.ReadCloser (stream で読む)。AppendFile は 無ければ作り 末尾に足す。Lstat は symlink を辿らず FileInfo.IsSymlink で名乗る。
@@ -157,6 +157,12 @@ ports:
         無い path は fs.ErrNotExist (作らない。親の dir も作らない)。dir と 普通の file でない物 (named pipe・socket・device) は 誤り (開いて止まらない)。
         off が負・off+len(data) が 今の file 長を越える は 誤りで 1 byte も書かない (range の規則は real と mock で同じ関数)。空の data は 同じ確かめを通った後 何も書かずに nil。
         確かめと書き込みは 1 つの操作ではない = 間に他の process が file を縮めれば 書いた所まで伸びうる。途中の I/O の誤りの後は 一部だけ書けている事がある。縮める相手が居る file は 呼び手が排他を取る。
+        TryLock(path) は file の排他の印 (flock) を 待たずに試し (unlock, ok, err) を返す。取れた = ok が true で unlock が在る / 他が握っている = ok が false で err が nil / 測れない = err が在る。3 つを混ぜない。
+        process を跨いで排他し、同じ process の 2 度目の TryLock (別の FS から・symlink や hard link 越しも) とも排他する。印は file の実体 (FileInfo.ID) に付く。守られるのは TryLock (と flock) を使う相手だけで 読み書きは止めない。
+        file が無ければ FS の権限で空の file を作る (親の dir も。WriteFile と同じ)。既に在る file は 読むだけで開き 中身・権限・ModTime を変えない (書けない file = 0444・他の user の 0644 にも掛かる)。dir・普通の file でない物は 誤り (開いて止まらない)。
+        unlock は 1 回だけ効く (2 度目からは 何もしない)。file は消さない。呼び手が unlock を捨てても 印は外れない (process が終わるまで残る)。process が終われば (SIGKILL でも) OS が外す。Exec で置き換えた時も外れる。Proc の起こす子は 印を継がない。
+        印の付いた file を 消す・Rename で置き換えると 次の TryLock は 新しい実体に付き 排他が壊れる ∴ lock の file は 消さず 置き換えない (握っている者が 中身を書くのは WriteFile でよい = 実体が同じ)。
+        待つ口は持たない (待ちの周回と上限は 呼び手が Clock で決める)。共有の印 (複数の読み手) も持たない。flock を持たない OS (darwin・linux・BSD の外) では 誤り。
         RemoveAll は 根そのものを消さない (誤り)。無い path の RemoveAll は 誤りでない。
         Symlink(target, link) は 根の中の link に target (文字列のまま) を指す symlink を作る。link に symlink が在れば 貼り替える (一時の名前で作ってから付け替える = 途中で link が無い時を作らない)。
         link が file か dir なら 誤り。link の親の dir が無ければ 誤り。根の外を指す target も 作るだけなら誤りにしない (辿る時に 根の外は誤り)。
@@ -172,7 +178,10 @@ ports:
         別の根の FS の FileInfo とも比べられる (配置先の file が 動いている自分の実行 file かを SysInfo.Executable の dir を根にした FS の Stat と比べる)。
         Lstat が見た symlink は symlink 自身の識別。識別を持たない OS (unix でない) は 零 = FileID.Known() が false = 同じかを決められない (判定不能として扱い 同じとも違うとも言わない)。
         symlink を辿る操作 (ReadFile・Stat・Open 等) は 根の中に解ける target だけを辿る (real は os.Root、mock は 同じ規則で memory の木を辿る)。
-      mock: memory の上の木。作った file と dir の権限を FS の作り方 (既定 か private) に従って記録し Stat・Lstat の Mode で返す。
+      mock: >
+        memory の上の木。作った file と dir の権限を FS の作り方 (既定 か private) に従って記録し Stat・Lstat の Mode で返す。
+        TryLock の印は 木が持つ (実体の識別ごと)。他の保持者は 同じ木の View (DefaultView 等) か 同じ FS の TryLock で作り unlock で外す。SetLockErr(path, err) で その path の TryLock を 測れない にする (nil で戻す。file は作らない)。
+        TryLock と 効いた unlock (Unlock) を 呼んだ FS に記録する。
     - name: Proc
       does: 宣言した名前の program を起こし 結果を返す。この process を 宣言した program で置き換える。待たずに 切り離した子を起こす。
       methods: [Run, LookPath, Exec, Start]
@@ -229,13 +238,19 @@ ports:
       mock: memory の上の木。FS も memory の上。
     - name: SysInfo
       does: 動いている機体と process の値を返す (host の名前・home の dir・process の番号・この process の実行 file・標準入力が端末か)。
-      methods: [Hostname, HomeDir, ConfigDir, CacheDir, Getwd, Executable, Pid, Ppid, IsTTY]
+      methods: [Hostname, HomeDir, ConfigDir, CacheDir, Getwd, Executable, Pid, Ppid, PidAlive, IsTTY]
       rule: >
         Hostname・HomeDir・ConfigDir (user の設定の置き場)・CacheDir (user の cache の置き場)・Getwd (process の今の作業 dir)・Executable (この process の実行 file の path) は 引けなければ 誤りを返す (空の文字で黙らない)。
         IsTTY は 標準入力が 端末か (端末の属性を ioctl で読める = isatty)。/dev/null などの 端末でない文字 device は false。
         端末の ioctl を持たない OS (darwin・BSD・linux の外) では 文字 device かで答える。
+        PidAlive(pid) は 番号 pid の process が居るかを (alive, err) で返す。居る = true・nil (他の user の process も) / 居ない = false・nil / 測れない = err が在る。3 つを混ぜない。何も送らない (signal 0)。
+        pid が 0 以下 (group への signal の番号) か 32 bit を越える は 測れない (誤り)。終わったが 親が待ち終えていない process (zombie) は 居る。
+        番号は 使い回される = 居る は 前に記録した process と同じとは限らない (持ち主が生きている間だけ握る印は FS.TryLock を使う)。unix でない OS では 測れない (誤り)。
         Ppid は 親の process の番号。lint-go が SysInfo を通せと言って落とす呼び出し (os.Hostname・Getpid・Getppid・Getwd・UserHomeDir・UserConfigDir・UserCacheDir) は 全て この口に受け先を持つ。
-      mock: 渡した値を返す。渡していない値は 誤り (Hostname・HomeDir・ConfigDir・CacheDir・Getwd・Executable) か 0・false。
+      mock: >
+        渡した値を返す。渡していない値は 誤り (Hostname・HomeDir・ConfigDir・CacheDir・Getwd・Executable) か 0・false。
+        PidAlive は 渡した組で答える (AlivePids = 居る番号、UnknownPids = 測れない番号、他は 居ない)。AlivePids が nil なら 渡していない = 誤り (誰も居ない は 空の slice)。自分の Pid は いつも居る。
+        SetPidAlive(pid, alive) で 途中から変える。番号の誤りは real と同じ。
     - name: Session
       does: この process を 端末から切り離す (端末の pane が消えても 仕事を続ける)。
       methods: [Detach]

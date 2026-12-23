@@ -42,6 +42,21 @@ cases:
       上書きした所だけが変わり Size・ID・Mode は前と同じ。誤りの後の中身は前と同じ。無い path は fs.ErrNotExist で 何も作られない。0444 は fs.ErrPermission。根の外は ErrOutsideRoot。
       real: 開いたままの fd の追記は 上書きした後の同じ file の末尾に並ぶ。named pipe は 止まらずに誤り。ModTime は 今へ動く。mock: ModTime は 進めた今、空の data では動かない。
 
+  - id: TC-OUT-FS-TRYLOCK
+    requirement: REQ-OUT-CONTRACT
+    behavior: >
+      TryLock は 取れた・他が握っている・測れない を分けて返し 待たない。unlock は 1 回だけ効く。印は 実体に付き process の終わりで外れる。
+    input: >
+      real と mock に同じ組 = 無い path (親の dir も無い) / 握ったまま 同じ path・symlink 越し・別の path を試す / unlock を 2 度呼ぶ (間に 別の TryLock が取る) / 握ったまま WriteFile・Rename /
+      握ったまま消して 同じ path を試す / 既に在る 中身の在る file・0444 の file / 先の無い symlink / dir・根・根の外 / 同じ根の別の FS / RunTool の fs_roots の外。
+      real だけ = 別の process が握る・その process を SIGKILL で止める / 握った process が Proc.Start で子を残して止まる / unlock を捨てて GC を回す / hard link 越し / named pipe / 根の外を指す symlink。
+      mock だけ = SetLockErr / 記録 / 並行に 50 本。
+    expect: >
+      取れた = ok と unlock、握られている = ok が false・err が nil・unlock が nil。別の path は 独立に取れる。2 度目の unlock は 後から取った者の印を外さない。作った file は 空で FS の権限、在る file の 中身・Mode・ModTime は変わらない。
+      dir・根・named pipe は 止まらずに誤り。根の外は ErrOutsideRoot。
+      real: 握った process が止まれば 残った子が居ても取れる。捨てた unlock の印は GC の後も残る。
+      mock: SetLockErr の path は その誤りに errors.Is で当たり file を作らず nil で戻る。並行の TryLock は ちょうど 1 本だけが取る。
+
   - id: TC-OUT-FS-PERM
     requirement: REQ-OUT-CONTRACT
     behavior: NewFS の FS が作る file は 0644・dir は 0755、NewPrivateFS の FS が作る file は 0600・dir は 0700。Stat の Mode で読める。既に在る file への書き込みは 権限を変えない。
@@ -254,6 +269,16 @@ cases:
     mocks: mock の FS
     expect: 根の中は読める。外へ出る path は 誤り (読まない)。
 
+  - id: TC-OUT-SYSINFO-PIDALIVE
+    requirement: REQ-OUT-CONTRACT
+    behavior: PidAlive は 居る・居ない・測れない を分けて返す。
+    input: >
+      real と mock に同じ組 = 自分の番号 / 居る番号・居ない番号 (real は test が起こした子を 待つ前と待った後) / 0・負・32 bit を越える番号 (2^32+自分の番号 を含む)。
+      real だけ = signal 0 の結果 (誤り無し・EPERM・ESRCH・他の誤り) の読み替え。mock だけ = UnknownPids・AlivePids が nil・空の slice・SetPidAlive。
+    expect: >
+      自分と 居る番号は true、居ない番号は false で 誤り無し、範囲の外の番号は 誤り。EPERM は 居る、ESRCH は 居ない、他は 誤り。
+      mock: UnknownPids は 誤り、AlivePids が nil なら 自分の外は 誤り、空の slice なら 居ない。SetPidAlive の後は その値。
+
   - id: TC-OUT-SYSINFO-MOCK
     requirement: REQ-OUT-MOCK
     behavior: mock の SysInfo は 渡した値だけを返す。渡していない Hostname・HomeDir・ConfigDir・CacheDir・Getwd・Executable は 誤り。
@@ -298,7 +323,7 @@ cases:
     behavior: 部品 go の写る file (*_test.go と testdata/ を除く) に gitleaks の private-key 規則の正規表現が当たらない。
     input: go/ の下の file / 陽性対照 = 同じ検査を 見出しを literal で持つ値に掛ける
     expect: 写る file は 当たり 0。陽性対照は 当たる。
-    note: 正規表現は gitleaks の既定の設定の private-key 規則を写した物 ((?i)-----BEGIN[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----[\s\S-]{64,}?KEY(?: BLOCK)?-----)。
+    note: '正規表現は gitleaks の既定の設定の private-key 規則を写した物 ((?i)-----BEGIN[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----[\s\S-]{64,}?KEY(?: BLOCK)?-----)。'
 
   - id: TC-OUT-RANDOM-FE
     requirement: REQ-OUT-CONTRACT

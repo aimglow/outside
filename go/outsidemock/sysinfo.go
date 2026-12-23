@@ -1,6 +1,12 @@
 package outsidemock
 
-import "fmt"
+import (
+	"fmt"
+	"strconv"
+	"sync"
+
+	"github.com/aimglow/outside/go/internal/rule"
+)
 
 // SysInfoValues は mock の SysInfo が返す値。test が値として宣言する。
 type SysInfoValues struct {
@@ -16,16 +22,69 @@ type SysInfoValues struct {
 	Pid        int
 	Ppid       int
 	IsTTY      bool
+	// AlivePids は 居る process の番号。渡した組に無い番号は 居ない。nil なら 渡していない = PidAlive は 誤り (誰も居ない は 空の slice)。
+	// 自分の Pid は 入れなくても 居る。
+	AlivePids []int
+	// UnknownPids は 居るかを測れない process の番号 (PidAlive が 誤りを返す)。
+	UnknownPids []int
 }
 
 // SysInfo は 渡した値を返す mock。機体と process の値を読まない。
 type SysInfo struct {
 	recorder
 	v SysInfoValues
+
+	mu sync.Mutex
+	// pids は 番号 → 居るか (AlivePids と SetPidAlive)。nil なら 渡していない。unknown は 測れない番号。
+	pids    map[int]bool
+	unknown map[int]bool
 }
 
 // NewSysInfo は v を返す SysInfo を作る。
-func NewSysInfo(v SysInfoValues) *SysInfo { return &SysInfo{v: v} }
+func NewSysInfo(v SysInfoValues) *SysInfo {
+	s := &SysInfo{v: v, unknown: map[int]bool{}}
+	if v.AlivePids != nil {
+		s.pids = map[int]bool{}
+	}
+	for _, pid := range v.AlivePids {
+		s.pids[pid] = true
+	}
+	for _, pid := range v.UnknownPids {
+		s.unknown[pid] = true
+	}
+	return s
+}
+
+// SetPidAlive は 番号 pid の process が居るかを 途中から変える (起きた・止まった)。UnknownPids の番号は 測れる物になる。
+func (s *SysInfo) SetPidAlive(pid int, alive bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.pids == nil {
+		s.pids = map[int]bool{}
+	}
+	s.pids[pid] = alive
+	delete(s.unknown, pid)
+}
+
+// PidAlive は 渡した組で答える (process を見ない)。番号の誤りは real と同じ。
+func (s *SysInfo) PidAlive(pid int) (bool, error) {
+	s.record("PidAlive", strconv.Itoa(pid))
+	if err := rule.CheckPid(pid); err != nil {
+		return false, err
+	}
+	if pid == s.v.Pid {
+		return true, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.unknown[pid] {
+		return false, fmt.Errorf("outsidemock: process %d が居るかを測れない (UnknownPids)", pid)
+	}
+	if s.pids == nil {
+		return false, fmt.Errorf("outsidemock: 居る process の番号 (AlivePids) が宣言されていない")
+	}
+	return s.pids[pid], nil
+}
 
 func (s *SysInfo) Hostname() (string, error) {
 	s.record("Hostname")
