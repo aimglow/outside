@@ -83,7 +83,10 @@ outside repo (github.com/aimglow/outside、編集するのは outside 門番だ�
 2. 外を直に呼ぶ code が `libs/outside`・`libs/platform/*` の real・入口の `main` にしか無い = lint-go・lint-ts・lint-dart (その project の stack の分) の違反 0。Nx の `layer:` 境界の違反 0。
 3. `libs/platform` が lint-platform の check に通る (push の前の検査の段として宣言)。依存先に固有の取り決めを読む物は lib、起こして終了コードを見るだけの物は `outside` の子 process の口。
 4. test が ccark の `docs/conventions/test-writing.md` に合う: §6 の 4 条件 (段 `testguard-writing`・既存の違反の棚卸し・外の入力の宣言 (Nx の task の inputs を含む)・陽性対照) を満たし、app と tool の test は mock だけ、実物に触れる test は `libs/platform` の結合 test (tag `integration`) だけ、分類 C (test-classification.md §1) は消す。
-5. 最終の確かめ = 独立の clone で `e2e/cache_test.txt` (無ければ作る) に 1 行足して commit し `ccark prepush-gate --full --keep-going` → 回る段は 組込の go test だけで その中で実行される package は 0。同じ commit の 2 回目 → 回った段 0。両方の log の行を issue に置く。回った段が残れば 段の名前と理由 (log の「段の指紋の再利用をしない [理由]」) を名指し、ccark の側の原因なら ccark の窓口へ送る。
+5. 最終の確かめ = 独立の clone で `e2e/cache_test.txt` (無ければ作る) に 1 行足して commit し `ccark prepush-gate --keep-going` → 回る段は 在っても 組込の go test だけで その中で実行される package は 0。同じ commit の 2 回目 → 回った段 0。両方の log の行を issue に置く。回った段が残れば 段の名前と理由 (log の「段の指紋の再利用をしない [理由]」) を名指し、ccark の側の原因なら ccark の窓口へ送る。
+   `--full` (全部の段を回す) は 取り込んだ版 (部品の tag) で 全部を 1 度も回していない時の 1 回だけ付ける (`ccark prepush-gate --full --keep-going`。上の 1 行を足す前に回す)。
+   2 回目からは 付けない。赤を直した後も同じ: `ccark prepush-gate --keep-going` で 変えた所だけを回し、通っている段は 使い回しの記録 (log の reused の行) を証跡にする。直すたびに全部を回し直さない。
+   land の手順が 合流点の木の `--full` を求める project では それは land の証跡 ∴ その project の land の手順に従い この確かめのために別に回さない。
 6. 以上が その project の流れで main (または 宣言の land 先) に land している。
 
 ---

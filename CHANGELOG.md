@@ -587,3 +587,8 @@ exit = 0 違反なし / 1 違反あり / 3 読めない (判定不能)。
 
 - docs: `syscall.Flock` の共有の印の受け先を go の `FS.TryRLock` に決めた (app-rules.md §2・non-deterministic.md)。
 - 利用する側がやる事: `./scripts/sync-outside.sh docs docs/v0.22.0` で写しを替える。口は go/v0.39.0 から在る。
+
+## docs/v0.23.0 (2026-12-24)
+
+- docs: 付け替えの最終の確かめ (operations.md §6 の 5) で `ccark prepush-gate --full` を付けるのは 取り込んだ版で全部を 1 度も回していない時の 1 回だけと決めた。2 回目からは付けず 変えた所と 使い回しの記録で済ませる。demaetei の頼み。
+- 利用する側がやる事: `./scripts/sync-outside.sh docs docs/v0.23.0` で写しを替える。急がない。
