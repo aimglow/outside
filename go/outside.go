@@ -176,6 +176,11 @@ type FS interface {
 	// 印の付いた file を 消す・Rename で置き換えると 次の TryLock は 新しい実体に付き 排他が壊れる (lock の file は 消さない)。
 	// 待ちの周回と上限は 呼び手が Clock で決める。flock を持たない OS (darwin・linux・BSD の外) では 誤り。
 	TryLock(path string) (unlock func(), ok bool, err error)
+	// TryRLock は 在る file の共有の印を 待たずに試す (読み手どうしは 同時に取れる)。結果の 3 つの分け方・印の付き方・unlock は TryLock と同じ。
+	// 他が排他の印 (TryLock か flock の LOCK_EX) を握っている = ok が false で err が nil。共有の印が 1 つでも在る間 TryLock は ok が false。
+	// file も 親の dir も 作らない (無い path は fs.ErrNotExist)。読めない file・dir・普通の file でない物は 誤り。
+	// 印を 共有から排他へは 変えられない (自分の共有の印とも TryLock は排他する)。読み手が途切れず重なれば 書き手は取れないまま続く ∴ 短く握る。
+	TryRLock(path string) (unlock func(), ok bool, err error)
 	// MkdirAll は path と その親の dir を 無ければ作る。在れば 何もしない。途中が file なら 誤り。
 	MkdirAll(path string) error
 	// Lstat は symlink を辿らずに見る。symlink は FileInfo.IsSymlink で名乗る。

@@ -3,6 +3,7 @@ package outside_test
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -211,6 +212,7 @@ func TestRunTool_TC_OUT_RUNTOOL_OK(t *testing.T) {
 					"AppendFileSync": func() error { return s.FS.AppendFileSync("other/no.txt", []byte("x")) },
 					"OverwriteAt":    func() error { return s.FS.OverwriteAt("other/no.txt", 0, []byte("x")) },
 					"TryLock":        func() error { _, _, err := s.FS.TryLock("other/l"); return err },
+					"TryRLock":       func() error { _, _, err := s.FS.TryRLock("other/no.txt"); return err },
 					"MkdirAll":       func() error { return s.FS.MkdirAll("other/d") },
 					"Lstat":          func() error { _, err := s.FS.Lstat("other/no.txt"); return err },
 					"RemoveAll":      func() error { return s.FS.RemoveAll("other") },
@@ -238,6 +240,13 @@ func TestRunTool_TC_OUT_RUNTOOL_OK(t *testing.T) {
 				}
 				if got := w.fs.Calls()[before:]; len(got) != 3 || got[2].Method != "AppendFileSync" || got[0].Method != "WriteFileSync" || got[1].Method != "Link" || got[1].Args[0] != "data/s.txt" {
 					t.Errorf("内の FS の記録 = %+v", got)
+				}
+				// 共有の印は 共有のまま渡る (TryLock に落とすと 無い file を作り 読み手どうしを止める)。
+				if _, ok, err := s.FS.TryRLock("data/none"); ok || !errors.Is(err, fs.ErrNotExist) {
+					t.Errorf("fs_roots の中の 無い path の TryRLock = %v, %v (want fs.ErrNotExist)", ok, err)
+				}
+				if _, ok, err := s.FS.TryRLock("data/in.txt"); !ok || err != nil {
+					t.Errorf("fs_roots の中の TryRLock = %v, %v (want 取れた)", ok, err)
 				}
 				// Proc: 宣言した program だけ。環境に在っても 宣言に無ければ 誤り。
 				if _, err := s.Proc.Run(ctx, outside.Cmd{Name: "toolx"}); err != nil {

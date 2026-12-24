@@ -398,6 +398,14 @@ func (f limitFS) TryLock(p string) (func(), bool, error) {
 	return f.inner.TryLock(c)
 }
 
+func (f limitFS) TryRLock(p string) (func(), bool, error) {
+	c, err := f.check(p)
+	if err != nil {
+		return nil, false, err
+	}
+	return f.inner.TryRLock(c)
+}
+
 func (f limitFS) MkdirAll(p string) error {
 	c, err := f.check(p)
 	if err != nil {

@@ -152,7 +152,7 @@ ports:
       mock: 渡した表だけを返す。表に無い名前は 無い と返す。Names は 表の名前。Set・Unset は その表を書き換える (機体の環境変数は 読まず 変えない)。名前と値の誤りは real と同じ。
     - name: FS
       does: 宣言した根の下の file を読む・書く・一覧する。
-      methods: [ReadFile, WriteFile, WriteFileSync, ReadDir, Stat, Remove, Open, AppendFile, AppendFileSync, CreateExclusive, OverwriteAt, TryLock, MkdirAll, Lstat, Rename, Link, RemoveAll, Symlink, Readlink]
+      methods: [ReadFile, WriteFile, WriteFileSync, ReadDir, Stat, Remove, Open, AppendFile, AppendFileSync, CreateExclusive, OverwriteAt, TryLock, TryRLock, MkdirAll, Lstat, Rename, Link, RemoveAll, Symlink, Readlink]
       rule: >
         根の外の path は 誤り (Rename は 両方の path)。IOFS(FS) は io/fs.FS として読ませる (io/fs を受ける値の関数へ渡す)。
         Open は 読むだけの io.ReadCloser (stream で読む)。AppendFile は 無ければ作り 末尾に足す。Lstat は symlink を辿らず FileInfo.IsSymlink で名乗る。
@@ -168,7 +168,10 @@ ports:
         file が無ければ FS の権限で空の file を作る (親の dir も。WriteFile と同じ)。既に在る file は 読むだけで開き 中身・権限・ModTime を変えない (書けない file = 0444・他の user の 0644 にも掛かる)。dir・普通の file でない物は 誤り (開いて止まらない)。
         unlock は 1 回だけ効く (2 度目からは 何もしない)。file は消さない。呼び手が unlock を捨てても 印は外れない (process が終わるまで残る)。process が終われば (SIGKILL でも) OS が外す。Exec で置き換えた時も外れる。Proc の起こす子は 印を継がない。
         印の付いた file を 消す・Rename で置き換えると 次の TryLock は 新しい実体に付き 排他が壊れる ∴ lock の file は 消さず 置き換えない (握っている者が 中身を書くのは WriteFile でよい = 実体が同じ)。
-        待つ口は持たない (待ちの周回と上限は 呼び手が Clock で決める)。共有の印 (複数の読み手) も持たない。flock を持たない OS (darwin・linux・BSD の外) では 誤り。
+        待つ口は持たない (待ちの周回と上限は 呼び手が Clock で決める)。
+        TryRLock(path) は 共有の印 (flock の LOCK_SH) を 待たずに試す。読み手どうしは同時に取れ 排他の印 (TryLock か flock の LOCK_EX) とは取り合う。結果の分け方・印の付き方・unlock は TryLock と同じ。
+        読むだけの使い手の口 ∴ file も親の dir も作らない (無い path は fs.ErrNotExist)。読めない file (fs.ErrPermission)・dir・普通の file でない物は 誤り。共有から排他への付け替えは持たない。読み手が途切れず重なれば 書き手は取れない ∴ 短く握る。
+        flock を持たない OS (darwin・linux・BSD の外) では 誤り。
         WriteFileSync(path, data) は WriteFile と同じ動きの後 file の中身と path を引くのに通る dir (親の dir から根まで。symlink を通れば その先の dir も) を fsync してから nil を返す = nil の後は 電源が落ちても path から data が読める。
         置き換えの途中は WriteFile と同じく見え 途中で落ちれば 欠けうる。欠けを見せない書き方 = 一時の名前へ WriteFileSync → Link → 一時の名前を Remove。
         AppendFileSync(path, data) は AppendFile と同じ動き (無ければ作る・O_APPEND) の後 WriteFileSync と同じ物を fsync してから nil を返す = nil の後は 電源が落ちても 足した data が残る。
@@ -208,8 +211,8 @@ ports:
         BirthTime は 置くまで 零の時刻 (WithClock の clock でも埋めない = 置き忘れた test は 測れない へ落ちる)。SetBirthTime(path, t) が file と dir に (symlink は辿る)、SetLinkBirthTime(path, t) が symlink 自身に置く。
         置いた値は 書き込み・SetModTime・clock の進みで動かず Rename に付いて動き 消して作り直した path では 零に戻る。
         Owner は 置くまで Known = false。SetOwner(path, owner) が file と dir に (symlink は辿る)、SetLinkOwner(path, owner) が symlink 自身に置く。動き方は BirthTime と同じ (書き込みで動かず Rename に付き 作り直した path では Known = false に戻る)。
-        TryLock の印は 木が持つ (実体の識別ごと)。他の保持者は 同じ木の View (DefaultView 等) か 同じ FS の TryLock で作り unlock で外す。SetLockErr(path, err) で その path の TryLock を 測れない にする (nil で戻す。file は作らない)。
-        TryLock と 効いた unlock (Unlock) を 呼んだ FS に記録する。
+        TryLock の印は 木が持つ (実体の識別ごと)。他の保持者は 同じ木の View (DefaultView 等) か 同じ FS の TryLock で作り unlock で外す。SetLockErr(path, err) で その path の TryLock・TryRLock を 測れない にする (nil で戻す。file は作らない)。
+        TryLock・TryRLock と 効いた unlock (Unlock) を 呼んだ FS に記録する。
     - name: Proc
       does: 宣言した名前の program を起こし 結果を返す。この process を 宣言した program で置き換える。待たずに 切り離した子を起こす。番号で名指した process か process group へ signal を送る・優先度を決める。
       methods: [Run, LookPath, Exec, Start, Signal, SignalGroup, SetNice, SetNiceGroup]

@@ -23,7 +23,7 @@ import (
 type Tree map[string]string
 
 // FS は memory の上の木。disk を触らない。symlink の節 (Symlink で作る) を持つ。
-// 辿る操作 (ReadFile・WriteFile・WriteFileSync・AppendFile・AppendFileSync・OverwriteAt・TryLock・ReadDir・Stat・Open・MkdirAll) は 根の中に解ける target だけを辿る
+// 辿る操作 (ReadFile・WriteFile・WriteFileSync・AppendFile・AppendFileSync・OverwriteAt・TryLock・TryRLock・ReadDir・Stat・Open・MkdirAll) は 根の中に解ける target だけを辿る
 // (相対の target は link の dir からの相対。絶対 path と 根の外へ出る target は ErrOutsideRoot。循環は 上限で誤り)。
 // Lstat・Remove・RemoveAll・Rename・Link・Readlink は 最後の名前の symlink を辿らず link 自身を扱う (途中の dir の symlink は辿る)。
 // 新しく作る file と dir の権限は 作り方で決まる (NewFS = file 0644・dir 0755、NewPrivateFS = file 0600・dir 0700)。
@@ -41,8 +41,8 @@ type fsState struct {
 	// nodes は 整えた path → 実体。hard link の path は 同じ実体を指す (dir は 1 つの path だけが指す)。
 	nodes map[string]*node
 	clock outside.Clock
-	// locks は 握られている実体 (TryLock)。lockErrs は SetLockErr で決めた 解いた path → 誤り。
-	locks    map[outside.FileID]bool
+	// locks は 握られている実体 → 排他の印 (TryLock) なら lockedEx、共有の印 (TryRLock) なら その数。lockErrs は SetLockErr で決めた 解いた path → 誤り。
+	locks    map[outside.FileID]int
 	lockErrs map[string]error
 	// syncErrs は SetSyncErr で決めた 解いた path → 誤り。
 	syncErrs map[string]error
@@ -234,7 +234,7 @@ func (f *FS) DefaultView() *FS { return &FS{st: f.st, filePerm: 0o644, dirPerm: 
 func newFS(tree Tree, filePerm, dirPerm fs.FileMode) (*FS, error) {
 	st := &fsState{
 		nodes:    map[string]*node{".": newNode(kindDir, dirPerm)},
-		locks:    map[outside.FileID]bool{},
+		locks:    map[outside.FileID]int{},
 		lockErrs: map[string]error{},
 		syncErrs: map[string]error{},
 	}
@@ -612,7 +612,7 @@ func (f *FS) SetSyncErr(p string, err error) error {
 	return f.setErr(f.st.syncErrs, p, err)
 }
 
-// SetLockErr は path p の TryLock を err を包む誤り (測れない) にする。err が nil なら 元に戻す。
+// SetLockErr は path p の TryLock・TryRLock を err を包む誤り (測れない) にする。err が nil なら 元に戻す。
 // file が無くてもよい (symlink は 今の先へ辿る)。同じ木の View にも効く。
 func (f *FS) SetLockErr(p string, err error) error {
 	return f.setErr(f.st.lockErrs, p, err)
@@ -641,6 +641,19 @@ func (f *FS) setErr(errs map[string]error, p string, err error) error {
 // 誤りの組は real と同じ。効いた unlock は Unlock と記録する。
 func (f *FS) TryLock(p string) (func(), bool, error) {
 	f.record("TryLock", p)
+	return f.tryLock(p, false)
+}
+
+// TryRLock は 共有の印を TryLock と同じ所に付ける (印を取り合う)。無い file は作らない。記録と誤りの起こし方は TryLock と同じ。
+func (f *FS) TryRLock(p string) (func(), bool, error) {
+	f.record("TryRLock", p)
+	return f.tryLock(p, true)
+}
+
+// lockedEx は 排他の印が付いた実体の locks の値。
+const lockedEx = -1
+
+func (f *FS) tryLock(p string, shared bool) (func(), bool, error) {
 	c, err := rule.CleanRel(p)
 	if err != nil {
 		return nil, false, err
@@ -658,21 +671,32 @@ func (f *FS) TryLock(p string) (func(), bool, error) {
 		return nil, false, pathErr("lock", c, errors.New("普通の file でない"))
 	}
 	if f.st.nodes[r] == nil {
+		if shared {
+			return nil, false, pathErr("lock", c, fs.ErrNotExist)
+		}
 		if err := f.write("lock", c, nil, false); err != nil {
 			return nil, false, err
 		}
 	}
 	id := f.st.nodes[r].id
-	if f.st.locks[id] {
+	held := f.st.locks[id]
+	if held == lockedEx || (held > 0 && !shared) {
 		return nil, false, nil
 	}
-	f.st.locks[id] = true
+	f.st.locks[id] = lockedEx
+	if shared {
+		f.st.locks[id] = held + 1
+	}
 	var once sync.Once
 	return func() {
 		once.Do(func() {
 			f.record("Unlock", p)
 			f.st.mu.Lock()
 			defer f.st.mu.Unlock()
+			if f.st.locks[id] > 1 {
+				f.st.locks[id]--
+				return
+			}
 			delete(f.st.locks, id)
 		})
 	}, true, nil

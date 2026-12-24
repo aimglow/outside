@@ -306,6 +306,17 @@ cases:
       中身・権限は WriteFile と同じ。最初に file、後に path を引くのに通る dir の全て (symlink の先と symlink を持つ dir も) を fsync する。WriteFile と 断られた Link は fsync しない。
       fsync の失敗は どの段でも その誤りが返り Link の to は残る。
 
+  - id: TC-OUT-FS-TRYRLOCK
+    requirement: REQ-OUT-CONTRACT
+    behavior: TryRLock は 共有の印を待たずに試し 読み手どうしは同時に取れ TryLock とは取り合う。無い file を作らない。
+    input: >
+      real と mock に同じ組 = 共有を 2 つ握ったまま 別の FS・symlink 越しに TryRLock・TryLock / 1 つずつ外す (同じ unlock を 2 度) / 排他を握ったまま TryRLock / 0444 の file / 握ったまま Rename /
+      無い path (親の dir も無い)・先の無い symlink・dir・根・途中が file・根の外 / RunTool の fs_roots の外 / 並行に 50 本 TryRLock。
+      real だけ = 別の fd の flock の LOCK_EX と LOCK_SH / 別の process が排他を握り SIGKILL で終わる / 捨てた unlock と GC / 読めない file (0200) / named pipe。mock だけ = SetLockErr・記録。
+    expect: >
+      共有は 何本でも取れ 最後の 1 つを外すまで TryLock は false・nil。排他の間 TryRLock は false・nil で 外れれば取れる。中身・権限・時刻は変わらない。
+      無い path は fs.ErrNotExist で 何も作らない。読めない file は fs.ErrPermission。dir・named pipe は 止まらずに誤り。誤りの時 ok は false で unlock は無い。
+
   - id: TC-OUT-FS-APPENDSYNC
     requirement: REQ-OUT-CONTRACT
     behavior: AppendFileSync は AppendFile と同じ動きをし 要る物を全部 fsync してから nil を返す。足せたが fsync に失敗した は ErrNotSynced で見分けられる。

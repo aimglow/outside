@@ -8,12 +8,16 @@ import (
 	"syscall"
 )
 
-// この file も 本物の実装 (real)。flock(2) を持つ OS で FS.TryLock を扱う。
-// 印は 開いた file ごとに付く = 同じ process の別の open とも排他し、最後の fd が閉じれば (process の終わりを含む) OS が外す。
+// この file も 本物の実装 (real)。flock(2) を持つ OS で FS.TryLock・TryRLock を扱う。
+// 印は 開いた file ごとに付く = 同じ process の別の open とも 取り合い、最後の fd が閉じれば (process の終わりを含む) OS が外す。
 
-// flockTry は file に 排他の印を 待たずに付ける。他が握っていれば (false, nil)。
-func flockTry(file *os.File) (bool, error) {
-	err := flock(file, syscall.LOCK_EX|syscall.LOCK_NB)
+// flockTry は file に 排他 (shared なら 共有) の印を 待たずに付ける。他が握っていれば (false, nil)。
+func flockTry(file *os.File, shared bool) (bool, error) {
+	how := syscall.LOCK_EX
+	if shared {
+		how = syscall.LOCK_SH
+	}
+	err := flock(file, how|syscall.LOCK_NB)
 	if errors.Is(err, syscall.EWOULDBLOCK) {
 		return false, nil
 	}

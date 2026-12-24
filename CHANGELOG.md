@@ -574,3 +574,16 @@ exit = 0 違反なし / 1 違反あり / 3 読めない (判定不能)。
 
 - docs: `os.Environ` の受け先を go の `Env` (`Names`・`Lookup`・`LookupUntracked`) に決めた (app-rules.md §2)。
 - 利用する側がやる事: `./scripts/sync-outside.sh docs docs/v0.21.0` で写しを替える。口は go/v0.38.0 から在る。
+
+## go/v0.39.0 (2026-12-24)
+
+- go: FS に `TryRLock(path string) (unlock func(), ok bool, err error)` を足した。在る file の共有の印 (flock の LOCK_SH) を 待たずに試す。ccark #9967 の頼み。
+  - 読み手どうしは同時に取れ TryLock (と flock の LOCK_EX) とは取り合う。他が排他を握っている = ok が false で err が nil / 測れない = err が在る。
+  - file も親の dir も作らない (無い path は fs.ErrNotExist)。読めない file は fs.ErrPermission。共有から排他への付け替えは無い。
+  - mock: TryLock と同じ印を取り合う。SetLockErr は TryRLock にも効く。
+- 利用する側がやる事: outside.FS を自前で実装している型は TryRLock を足す (埋め込んだ型と outside の mock は 不要)。
+
+## docs/v0.22.0 (2026-12-24)
+
+- docs: `syscall.Flock` の共有の印の受け先を go の `FS.TryRLock` に決めた (app-rules.md §2・non-deterministic.md)。
+- 利用する側がやる事: `./scripts/sync-outside.sh docs docs/v0.22.0` で写しを替える。口は go/v0.39.0 から在る。

@@ -456,8 +456,13 @@ func overwriteOpen(file *os.File, c string, off int64, data []byte) error {
 // heldLocks は この process が握っている lock の file。unlock を捨てた呼び手の file が GC で閉じて 印が外れるのを防ぐ。
 var heldLocks sync.Map // *os.File → struct{}
 
-// TryLock は 開く前に 普通の file かを見る (named pipe を開くと 相手が来るまで止まる)。在る file は 読むだけで開く (flock は 読む fd にも掛かる)。
-func (f realFS) TryLock(p string) (func(), bool, error) {
+func (f realFS) TryLock(p string) (func(), bool, error) { return f.tryLock(p, false) }
+
+func (f realFS) TryRLock(p string) (func(), bool, error) { return f.tryLock(p, true) }
+
+// tryLock は 開く前に 普通の file かを見る (named pipe を開くと 相手が来るまで止まる)。在る file は 読むだけで開く (flock は 読む fd にも掛かる)。
+// shared (共有の印) なら 無い file を作らない。
+func (f realFS) tryLock(p string, shared bool) (func(), bool, error) {
 	r, c, err := f.open(p)
 	if err != nil {
 		return nil, false, err
@@ -470,14 +475,16 @@ func (f realFS) TryLock(p string) (func(), bool, error) {
 	case err != nil && !errors.Is(err, fs.ErrNotExist):
 		return nil, false, err
 	}
-	if err := f.mkdirAll(r, path.Dir(c)); err != nil {
-		return nil, false, err
+	var file *os.File
+	if shared {
+		file, err = r.Open(c)
+	} else if err = f.mkdirAll(r, path.Dir(c)); err == nil {
+		file, err = f.openOrCreate(r, c, os.O_RDONLY)
 	}
-	file, err := f.openOrCreate(r, c, os.O_RDONLY)
 	if err != nil {
 		return nil, false, err
 	}
-	ok, err := flockTry(file)
+	ok, err := flockTry(file, shared)
 	if err != nil || !ok {
 		file.Close()
 		if err != nil {
