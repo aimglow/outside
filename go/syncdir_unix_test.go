@@ -49,6 +49,11 @@ func TestSyncDirs_TC_OUT_FS_WRITESYNC_what(t *testing.T) {
 		{"WriteFileSync 根の直下", func() error { return f.WriteFileSync("top", []byte("x")) }, "top", []string{"."}},
 		{"WriteFileSync 途中の symlink", func() error { return f.WriteFileSync("s/new/f", []byte("x")) }, "s/new/f", []string{".", "real", "real/deep", "real/deep/new"}},
 		{"WriteFileSync 先の無い symlink", func() error { return f.WriteFileSync("last", []byte("x")) }, "last", []string{".", "real", "real/deep"}},
+		{"AppendFileSync 新しい dir", func() error { return f.AppendFileSync("n/log", []byte("x")) }, "n/log", []string{".", "n"}},
+		{"AppendFileSync 在る file", func() error { return f.AppendFileSync("n/log", []byte("x")) }, "n/log", []string{".", "n"}},
+		{"AppendFileSync 途中の symlink", func() error { return f.AppendFileSync("s/log", []byte("x")) }, "s/log", []string{".", "real", "real/deep"}},
+		{"AppendFile", func() error { return f.AppendFile("n/log", []byte("x")) }, "", nil},
+		{"OverwriteAt", func() error { return f.OverwriteAt("n/log", 0, []byte("y")) }, "n/log", []string{}},
 		{"Link", func() error { return f.Link("src", "a/b/l") }, "", []string{".", "a", "a/b"}},
 		{"Link 途中の symlink", func() error { return f.Link("src", "s/l") }, "", []string{".", "real", "real/deep"}},
 		{"WriteFile", func() error { return f.WriteFile("a/b/plain", []byte("x")) }, "", nil},
@@ -84,13 +89,21 @@ func TestSyncDirs_TC_OUT_FS_WRITESYNC_fails(t *testing.T) {
 			mustOK(t, err)
 			mustOK(t, f.WriteFile("d/src", []byte("x")))
 			recordSync(t, root, fail, boom)
-			if err := f.WriteFileSync("d/new", []byte("x")); !errors.Is(err, boom) {
+			if err := f.WriteFileSync("d/new", []byte("x")); !errors.Is(err, boom) || !errors.Is(err, outside.ErrNotSynced) {
 				t.Errorf("%s の fsync が失敗した WriteFileSync = %v", fail, err)
 			}
+			if err := f.AppendFileSync("d/new", []byte("+")); !errors.Is(err, boom) || !errors.Is(err, outside.ErrNotSynced) {
+				t.Errorf("%s の fsync が失敗した AppendFileSync = %v", fail, err)
+			}
+			wantBody(t, f, "d/new", "x+")
 			if fail == "d/new" {
+				if err := f.OverwriteAt("d/new", 0, []byte("y")); !errors.Is(err, boom) || !errors.Is(err, outside.ErrNotSynced) {
+					t.Errorf("fsync が失敗した OverwriteAt = %v", err)
+				}
+				wantBody(t, f, "d/new", "y+")
 				return
 			}
-			if err := f.Link("d/src", "d/l"); !errors.Is(err, boom) {
+			if err := f.Link("d/src", "d/l"); !errors.Is(err, boom) || !errors.Is(err, outside.ErrNotSynced) {
 				t.Errorf("%s の fsync が失敗した Link = %v", fail, err)
 			}
 			wantBody(t, f, "d/l", "x")

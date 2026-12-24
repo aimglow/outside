@@ -23,7 +23,7 @@ import (
 type Tree map[string]string
 
 // FS は memory の上の木。disk を触らない。symlink の節 (Symlink で作る) を持つ。
-// 辿る操作 (ReadFile・WriteFile・WriteFileSync・AppendFile・OverwriteAt・TryLock・ReadDir・Stat・Open・MkdirAll) は 根の中に解ける target だけを辿る
+// 辿る操作 (ReadFile・WriteFile・WriteFileSync・AppendFile・AppendFileSync・OverwriteAt・TryLock・ReadDir・Stat・Open・MkdirAll) は 根の中に解ける target だけを辿る
 // (相対の target は link の dir からの相対。絶対 path と 根の外へ出る target は ErrOutsideRoot。循環は 上限で誤り)。
 // Lstat・Remove・RemoveAll・Rename・Link・Readlink は 最後の名前の symlink を辿らず link 自身を扱う (途中の dir の symlink は辿る)。
 // 新しく作る file と dir の権限は 作り方で決まる (NewFS = file 0644・dir 0755、NewPrivateFS = file 0600・dir 0700)。
@@ -44,6 +44,8 @@ type fsState struct {
 	// locks は 握られている実体 (TryLock)。lockErrs は SetLockErr で決めた 解いた path → 誤り。
 	locks    map[outside.FileID]bool
 	lockErrs map[string]error
+	// syncErrs は SetSyncErr で決めた 解いた path → 誤り。
+	syncErrs map[string]error
 }
 
 type nodeKind int
@@ -234,6 +236,7 @@ func newFS(tree Tree, filePerm, dirPerm fs.FileMode) (*FS, error) {
 		nodes:    map[string]*node{".": newNode(kindDir, dirPerm)},
 		locks:    map[outside.FileID]bool{},
 		lockErrs: map[string]error{},
+		syncErrs: map[string]error{},
 	}
 	f := &FS{st: st, filePerm: filePerm, dirPerm: dirPerm}
 	keys := make([]string, 0, len(tree))
@@ -382,16 +385,42 @@ func (f *FS) WriteFile(p string, data []byte) error {
 	return f.write("write", c, data, false)
 }
 
-// WriteFileSync は WriteFile と同じ (memory の木に 書き終わりの待ちは無い)。記録の名前で WriteFile と見分ける。
+// WriteFileSync は WriteFile と同じ (memory の木に 書き終わりの待ちは無い)。記録の名前で WriteFile と見分ける。fsync の失敗は SetSyncErr で起こす。
 func (f *FS) WriteFileSync(p string, data []byte) error {
 	f.record("WriteFileSync", p)
+	return f.writeSync("writesync", p, data, false)
+}
+
+// AppendFileSync は AppendFile と同じ。記録の名前と fsync の失敗は WriteFileSync と同じ形。
+func (f *FS) AppendFileSync(p string, data []byte) error {
+	f.record("AppendFileSync", p)
+	return f.writeSync("appendsync", p, data, true)
+}
+
+func (f *FS) writeSync(op, p string, data []byte, appendMode bool) error {
 	c, err := rule.CleanRel(p)
 	if err != nil {
 		return err
 	}
 	f.st.mu.Lock()
 	defer f.st.mu.Unlock()
-	return f.write("write", c, data, false)
+	if err := f.write(op, c, data, appendMode); err != nil {
+		return err
+	}
+	r, err := f.resolve(c, true)
+	if err != nil {
+		return err
+	}
+	return f.syncErr(op, c, r)
+}
+
+// syncErr は 解いた path r に SetSyncErr で決めた誤りを ErrNotSynced にして返す (無ければ nil)。書いた後に呼ぶ。
+func (f *FS) syncErr(op, c, r string) error {
+	err := f.st.syncErrs[r]
+	if err == nil {
+		return nil
+	}
+	return pathErr(op, c, fmt.Errorf("%w: %w", outside.ErrNotSynced, err))
 }
 
 func (f *FS) ReadDir(p string) ([]outside.DirEntry, error) {
@@ -573,12 +602,23 @@ func (f *FS) OverwriteAt(p string, off int64, data []byte) error {
 	}
 	copy(n.data[off:], data)
 	f.touch(n)
-	return nil
+	return f.syncErr("overwrite", c, r)
+}
+
+// SetSyncErr は path p を書く AppendFileSync・WriteFileSync・OverwriteAt と p を to にする Link の fsync を失敗させる。
+// 中身の変更は全部済み 返す誤りは outside.ErrNotSynced と err の両方に errors.Is で当たる (real と同じ)。err が nil なら 元に戻す。
+// file が無くてもよい (symlink は 今の先へ辿る)。同じ木の View にも効く。fsync しない WriteFile・AppendFile 等には効かない。
+func (f *FS) SetSyncErr(p string, err error) error {
+	return f.setErr(f.st.syncErrs, p, err)
 }
 
 // SetLockErr は path p の TryLock を err を包む誤り (測れない) にする。err が nil なら 元に戻す。
 // file が無くてもよい (symlink は 今の先へ辿る)。同じ木の View にも効く。
 func (f *FS) SetLockErr(p string, err error) error {
+	return f.setErr(f.st.lockErrs, p, err)
+}
+
+func (f *FS) setErr(errs map[string]error, p string, err error) error {
 	c, cerr := rule.CleanRel(p)
 	if cerr != nil {
 		return cerr
@@ -590,10 +630,10 @@ func (f *FS) SetLockErr(p string, err error) error {
 		return rerr
 	}
 	if err == nil {
-		delete(f.st.lockErrs, r)
+		delete(errs, r)
 		return nil
 	}
-	f.st.lockErrs[r] = err
+	errs[r] = err
 	return nil
 }
 
@@ -776,7 +816,7 @@ func (f *FS) Link(from, to string) error {
 		return linkErr(cf, ct, fs.ErrNotExist)
 	}
 	f.st.nodes[rt] = src
-	return nil
+	return f.syncErr("link", ct, rt)
 }
 
 func linkErr(from, to string, err error) error {

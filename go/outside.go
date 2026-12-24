@@ -18,6 +18,11 @@ var (
 	ErrOutsideRoot = rule.ErrOutsideRoot
 	// ErrStopRequested は 止める頼みの signal を受けて ctx が終わった事を表す。StopSignal.Watch の ctx の context.Cause が これに errors.Is で当たり 文に signal の名を含む。
 	ErrStopRequested = rule.ErrStopRequested
+	// ErrNotSynced は 頼んだ変更は全部済んだが disk に残る保証だけが無い事を表す (fsync の失敗。元の誤りも errors.Is で当たる)。
+	// AppendFileSync・WriteFileSync・OverwriteAt・Link が返す。これに当たらない誤りは 変更が済んでいない (一部だけ書けている事はある)。
+	// 元の誤りが fs.ErrNotExist 等の事もある ∴ 訳を分ける時は これを先に見る。
+	// もう一度 fsync して nil でも 前の分が残るとは言えない (失敗した分を捨てて 次は成功と答える OS が在る)。
+	ErrNotSynced = errors.New("outside: 書いたが disk に残る保証が無い")
 	// ErrUndeclaredEnv は 宣言に無い環境変数を置こう・外そうとした時の誤り。
 	ErrUndeclaredEnv = errors.New("outside: 宣言に無い環境変数")
 	// ErrUndeclaredProgram は 宣言に無い program を起こそうとした時の誤り。
@@ -131,7 +136,7 @@ type FS interface {
 	// WriteFileSync は WriteFile と同じ動きの後 file の中身と path を引くのに通る dir (親の dir から根まで。symlink の先も) を
 	// disk に書き終えて (fsync) から nil を返す = nil の後は 電源が落ちても path から data が読める。
 	// 中身の置き換えは WriteFile と同じく途中が見え 途中で落ちれば 欠けうる (欠けを見せない書き方 = 一時の名前へ WriteFileSync してから Link)。
-	// 誤りの時は 書けていても 残るとは言えない。dir を fsync できない OS (unix の外) では 何も書かずに errors.ErrUnsupported。
+	// 全部書けたが fsync に失敗した = ErrNotSynced。dir を fsync できない OS (unix の外) では 何も書かずに errors.ErrUnsupported。
 	WriteFileSync(path string, data []byte) error
 	// ReadDir は 名前の順で返す。
 	ReadDir(path string) ([]DirEntry, error)
@@ -142,6 +147,11 @@ type FS interface {
 	Open(path string) (io.ReadCloser, error)
 	// AppendFile は file の末尾に data を足す。file が無ければ作り 親の dir が無ければ作る。
 	AppendFile(path string, data []byte) error
+	// AppendFileSync は AppendFile と同じ動きの後 file の中身と path を引くのに通る dir (親の dir から根まで。symlink の先も) を
+	// disk に書き終えて (fsync) から nil を返す = nil の後は 電源が落ちても 足した data が path から読める。
+	// 全部足せたが fsync に失敗した = ErrNotSynced (足した data は 読める。もう一度足せば 2 重になる)。
+	// 他の誤りは 足せていないか 途中まで足した。dir を fsync できない OS (unix の外) では 何も書かずに errors.ErrUnsupported。
+	AppendFileSync(path string, data []byte) error
 	// CreateExclusive は path に何も無い時だけ 新しい file を作って data を書く (O_EXCL)。親の dir が無ければ作る。
 	// 作った = true / 既に在る = false で err が nil (触らない。file・dir・symlink (先が無くても) の どれでも 在る)。
 	// 同時に呼んだ process のうち true を受けるのは 1 つだけ。作る事と書く事は 1 つの操作ではない = 他の process は 書きかけを読みうる。
@@ -152,6 +162,7 @@ type FS interface {
 	// 無い path は fs.ErrNotExist。dir・普通の file でない物・off が負・off+len(data) が今の file 長を越える は 誤りで 1 byte も書かない。
 	// 空の data は 同じ確かめの後 何も書かずに nil。確かめと書き込みの間に 他の process が file を縮めれば 書いた所まで伸びうる
 	// (縮める相手が居る file は 呼び手が排他を取る)。途中の I/O の誤りの後は 一部だけ書けている事がある。
+	// 全部書けたが fsync に失敗した = ErrNotSynced。
 	OverwriteAt(path string, off int64, data []byte) error
 	// TryLock は path の file の排他の印を 待たずに試す。3 つを分けて返す:
 	// 取れた = ok が true (unlock が在る) / 他が握っている = ok が false で err が nil / 測れない = err が在る (握られているとも空いているとも言わない)。
@@ -174,7 +185,7 @@ type FS interface {
 	// to に何か (file・dir・symlink (先が無くても)・根) が在る = 何も変えずに fs.ErrExist / from が無い・to の親の dir が無い = fs.ErrNotExist (親を作らない) /
 	// from が dir・symlink・普通の file でない物、別の file system へ = その他の誤り。from が無ければ to に何が在っても fs.ErrNotExist。
 	// from の中身は書き終えない (先に WriteFileSync で書く)。fs.ErrExist は 相手が dir を書き終えた事を言わない。
-	// fs.ErrExist・fs.ErrNotExist の他の誤りの後は to が出来ている事がある (作った後の fsync の失敗。消さない)。
+	// fs.ErrExist・fs.ErrNotExist は 作れていない。作れたが fsync に失敗した = ErrNotSynced (to は 残る。消さない)。
 	// dir を fsync できない OS (unix の外) では 何も作らずに errors.ErrUnsupported。
 	Link(from, to string) error
 	// RemoveAll は path を 中身ごと消す。無い path は 誤りでない。根は 消せない (誤り)。

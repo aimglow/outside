@@ -214,10 +214,11 @@ func readOnlyContract(r permReporter, ro, def outside.FS, checkOverwrite bool) {
 	wantMode(r, ro, "done", 0o755)
 	if checkOverwrite {
 		for name, write := range map[string]func() error{
-			"ro.WriteFile":   func() error { return ro.WriteFile("done/mark", []byte("2")) },
-			"ro.AppendFile":  func() error { return ro.AppendFile("done/mark", []byte("2")) },
-			"ro.OverwriteAt": func() error { return ro.OverwriteAt("done/mark", 0, []byte("2")) },
-			"def.WriteFile":  func() error { return def.WriteFile("done/mark", []byte("2")) },
+			"ro.WriteFile":      func() error { return ro.WriteFile("done/mark", []byte("2")) },
+			"ro.AppendFile":     func() error { return ro.AppendFile("done/mark", []byte("2")) },
+			"ro.OverwriteAt":    func() error { return ro.OverwriteAt("done/mark", 0, []byte("2")) },
+			"ro.AppendFileSync": func() error { return ro.AppendFileSync("done/mark", []byte("2")) },
+			"def.WriteFile":     func() error { return def.WriteFile("done/mark", []byte("2")) },
 		} {
 			if err := write(); !errors.Is(err, fs.ErrPermission) {
 				r.Errorf("%s で 0444 の file を上書き = %v (want fs.ErrPermission)", name, err)

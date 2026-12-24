@@ -551,3 +551,12 @@ exit = 0 違反なし / 1 違反あり / 3 読めない (判定不能)。
 - mock: Link は 実体を共有する (中身・権限・時刻・持ち主・ID)。WriteFileSync は WriteFile と同じで 記録の名前が WriteFileSync。SetID は 識別だけを替え 中身を共有しない (今のまま)。
 - mock: symlink の target の `..` は 途中の symlink を解いた後の親へ戻る (real と同じ)。
 - 利用する側がやる事: outside.FS を自前で実装している型は WriteFileSync・Link を足す (埋め込んだ型と outside の mock は 不要)。
+
+## go/v0.37.0 (2026-12-24)
+
+- go: FS に `AppendFileSync(path string, data []byte) error` を足した。AppendFile と同じ動きの後 file の中身と path を引くのに通る dir (親の dir から根まで) を fsync してから nil を返す。ccark #10518 の頼み。
+  - 在る file へ足す時も dir を毎回 fsync する。途中で落ちるか書き込みに失敗すれば 足した data は 途中で切れうる。unix でない OS では 何も書かずに errors.ErrUnsupported。
+- go: `ErrNotSynced` を足した。変更は全部済んだが fsync に失敗した事を表し 元の誤りにも errors.Is で当たる。AppendFileSync・WriteFileSync・OverwriteAt・Link が返す。
+  - これに当たらない誤りは 変更が済んでいない (一部だけ書けている事はある)。もう一度 fsync して nil でも 前の分が残るとは言えない。
+- mock: `SetSyncErr(path, err)` で上の 4 つの口の fsync を失敗させる (中身は変わる)。nil で元に戻す。
+- 利用する側がやる事: outside.FS を自前で実装している型は AppendFileSync を足す (埋め込んだ型と outside の mock は 不要)。

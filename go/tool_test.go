@@ -206,18 +206,19 @@ func TestRunTool_TC_OUT_RUNTOOL_OK(t *testing.T) {
 					rc.Close()
 				}
 				outsideOps := map[string]func() error{
-					"Open":          func() error { _, err := s.FS.Open("other/no.txt"); return err },
-					"AppendFile":    func() error { return s.FS.AppendFile("other/no.txt", []byte("x")) },
-					"OverwriteAt":   func() error { return s.FS.OverwriteAt("other/no.txt", 0, []byte("x")) },
-					"TryLock":       func() error { _, _, err := s.FS.TryLock("other/l"); return err },
-					"MkdirAll":      func() error { return s.FS.MkdirAll("other/d") },
-					"Lstat":         func() error { _, err := s.FS.Lstat("other/no.txt"); return err },
-					"RemoveAll":     func() error { return s.FS.RemoveAll("other") },
-					"Rename 先":      func() error { return s.FS.Rename("data/in.txt", "other/in.txt") },
-					"WriteFileSync": func() error { return s.FS.WriteFileSync("other/new.txt", nil) },
-					"Link 先":        func() error { return s.FS.Link("data/in.txt", "other/in.txt") },
-					"Link 元":        func() error { return s.FS.Link("other/no.txt", "data/no.txt") },
-					"Rename 元":      func() error { return s.FS.Rename("other/no.txt", "data/no.txt") },
+					"Open":           func() error { _, err := s.FS.Open("other/no.txt"); return err },
+					"AppendFile":     func() error { return s.FS.AppendFile("other/no.txt", []byte("x")) },
+					"AppendFileSync": func() error { return s.FS.AppendFileSync("other/no.txt", []byte("x")) },
+					"OverwriteAt":    func() error { return s.FS.OverwriteAt("other/no.txt", 0, []byte("x")) },
+					"TryLock":        func() error { _, _, err := s.FS.TryLock("other/l"); return err },
+					"MkdirAll":       func() error { return s.FS.MkdirAll("other/d") },
+					"Lstat":          func() error { _, err := s.FS.Lstat("other/no.txt"); return err },
+					"RemoveAll":      func() error { return s.FS.RemoveAll("other") },
+					"Rename 先":       func() error { return s.FS.Rename("data/in.txt", "other/in.txt") },
+					"WriteFileSync":  func() error { return s.FS.WriteFileSync("other/new.txt", nil) },
+					"Link 先":         func() error { return s.FS.Link("data/in.txt", "other/in.txt") },
+					"Link 元":         func() error { return s.FS.Link("other/no.txt", "data/no.txt") },
+					"Rename 元":       func() error { return s.FS.Rename("other/no.txt", "data/no.txt") },
 				}
 				for name, op := range outsideOps {
 					if err := op(); !errors.Is(err, outside.ErrOutsideRoot) {
@@ -232,10 +233,10 @@ func TestRunTool_TC_OUT_RUNTOOL_OK(t *testing.T) {
 				}
 				// fs_roots の中は そのまま 内の FS へ渡る (WriteFile に落とすと fsync が消える)。
 				before := len(w.fs.Calls())
-				if err := errors.Join(s.FS.WriteFileSync("data/s.txt", []byte("s")), s.FS.Link("data/./s.txt", "data/l.txt")); err != nil {
-					t.Errorf("fs_roots の中の WriteFileSync・Link = %v", err)
+				if err := errors.Join(s.FS.WriteFileSync("data/s.txt", []byte("s")), s.FS.Link("data/./s.txt", "data/l.txt"), s.FS.AppendFileSync("data/s.txt", nil)); err != nil {
+					t.Errorf("fs_roots の中の WriteFileSync・Link・AppendFileSync = %v", err)
 				}
-				if got := w.fs.Calls()[before:]; len(got) != 2 || got[0].Method != "WriteFileSync" || got[1].Method != "Link" || got[1].Args[0] != "data/s.txt" {
+				if got := w.fs.Calls()[before:]; len(got) != 3 || got[2].Method != "AppendFileSync" || got[0].Method != "WriteFileSync" || got[1].Method != "Link" || got[1].Args[0] != "data/s.txt" {
 					t.Errorf("内の FS の記録 = %+v", got)
 				}
 				// Proc: 宣言した program だけ。環境に在っても 宣言に無ければ 誤り。

@@ -306,6 +306,17 @@ cases:
       中身・権限は WriteFile と同じ。最初に file、後に path を引くのに通る dir の全て (symlink の先と symlink を持つ dir も) を fsync する。WriteFile と 断られた Link は fsync しない。
       fsync の失敗は どの段でも その誤りが返り Link の to は残る。
 
+  - id: TC-OUT-FS-APPENDSYNC
+    requirement: REQ-OUT-CONTRACT
+    behavior: AppendFileSync は AppendFile と同じ動きをし 要る物を全部 fsync してから nil を返す。足せたが fsync に失敗した は ErrNotSynced で見分けられる。
+    input: >
+      real と mock に同じ組 = 無い親の dir・在る file・空の data・symlink・先の無い symlink・根・dir・親が file・0444 の file・根の外 / 8 の goroutine が 同じ file へ 1 行ずつ 5 回足す / RunTool の fs_roots の外。
+      real (unix) だけ = TC-OUT-FS-WRITESYNC と同じ差し替えで fsync した物の組と 段ごとの失敗。mock だけ = SetSyncErr を置く (無い file・symlink 越し・View から)・外す。
+    expect: >
+      中身は足した順で 権限は FS の物。同時に足した行は 40 行とも 1 行のまま在る。最初に file、後に dir を fsync する (在る file へ足す時も)。
+      fsync の失敗は ErrNotSynced と元の誤りに当たり 変更は済んでいる (AppendFileSync・WriteFileSync・OverwriteAt・Link)。書けない時の誤りは ErrNotSynced に当たらない。
+      SetSyncErr は WriteFile・AppendFile に効かず 外せば nil に戻る。
+
   - id: TC-OUT-SESSION-DETACH
     requirement: REQ-OUT-CONTRACT
     behavior: Detach の後 この process の標準出力・標準誤りは out の file の末尾へ行き 標準入力は EOF、SIGHUP で終わらない。mock は 記録し file を作る。

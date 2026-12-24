@@ -218,31 +218,36 @@ func (f realFS) WriteFile(p string, data []byte) error {
 		return err
 	}
 	defer r.Close()
-	return f.writeFile(r, c, data, nil)
+	return f.writeFile(r, c, data, os.O_TRUNC, false)
 }
 
 // WriteFileSync は 書いて fsync した後 path を引くのに通る dir を fsync する。
 func (f realFS) WriteFileSync(p string, data []byte) error {
+	return f.writeSync("writesync", p, data, os.O_TRUNC)
+}
+
+// writeSync は WriteFileSync と AppendFileSync の共通の形。mode は O_TRUNC か O_APPEND。
+func (f realFS) writeSync(op, p string, data []byte, mode int) error {
 	r, c, err := f.open(p)
 	if err != nil {
 		return err
 	}
 	defer r.Close()
 	if !canSyncDir {
-		return &fs.PathError{Op: "writesync", Path: c, Err: errors.ErrUnsupported}
+		return &fs.PathError{Op: op, Path: c, Err: errors.ErrUnsupported}
 	}
-	if err := f.writeFile(r, c, data, syncFile); err != nil {
+	if err := f.writeFile(r, c, data, mode, true); err != nil {
 		return err
 	}
 	return syncDirs(r, c, true)
 }
 
-// writeFile は c に data を書き 閉じる前に flush を呼ぶ (nil なら 呼ばない)。
-func (f realFS) writeFile(r *os.Root, c string, data []byte, flush func(*os.File) error) error {
+// writeFile は c に data を書く。mode は O_TRUNC か O_APPEND。sync なら 閉じる前に fsync し 書いた後の誤りを ErrNotSynced にする。
+func (f realFS) writeFile(r *os.Root, c string, data []byte, mode int, sync bool) error {
 	if err := f.mkdirAll(r, path.Dir(c)); err != nil {
 		return err
 	}
-	file, err := f.openForWrite(r, c, os.O_TRUNC)
+	file, err := f.openForWrite(r, c, mode)
 	if err != nil {
 		return err
 	}
@@ -250,13 +255,14 @@ func (f realFS) writeFile(r *os.Root, c string, data []byte, flush func(*os.File
 		file.Close()
 		return err
 	}
-	if flush != nil {
-		if err := flush(file); err != nil {
-			file.Close()
-			return err
-		}
+	if !sync {
+		return file.Close()
 	}
-	return file.Close()
+	if err := syncFile(file); err != nil {
+		file.Close()
+		return notSynced(err)
+	}
+	return notSynced(file.Close())
 }
 
 func (f realFS) ReadDir(p string) ([]DirEntry, error) {
@@ -361,21 +367,14 @@ func (f realFS) AppendFile(p string, data []byte) error {
 		return err
 	}
 	defer r.Close()
-	if err := f.mkdirAll(r, path.Dir(c)); err != nil {
-		return err
-	}
-	file, err := f.openForWrite(r, c, os.O_APPEND)
-	if err != nil {
-		return err
-	}
-	if _, err := file.Write(data); err != nil {
-		file.Close()
-		return err
-	}
-	return file.Close()
+	return f.writeFile(r, c, data, os.O_APPEND, false)
 }
 
-// OverwriteAt は 開く前に 普通の file かを見る (named pipe を書く形で開くと 読み手が来るまで止まる)。長さは 開いた file で見る。
+// AppendFileSync は 足して fsync した後 path を引くのに通る dir を fsync する (file を作った者が dir を fsync し終えたかは 分からない ∴ 毎回)。
+func (f realFS) AppendFileSync(p string, data []byte) error {
+	return f.writeSync("appendsync", p, data, os.O_APPEND)
+}
+
 func (f realFS) CreateExclusive(p string, data []byte) (bool, error) {
 	r, c, err := f.open(p)
 	if err != nil {
@@ -405,6 +404,7 @@ func (f realFS) CreateExclusive(p string, data []byte) (bool, error) {
 	return true, file.Close()
 }
 
+// OverwriteAt は 開く前に 普通の file かを見る (named pipe を書く形で開くと 読み手が来るまで止まる)。長さは 開いた file で見る。
 func (f realFS) OverwriteAt(p string, off int64, data []byte) error {
 	r, c, err := f.open(p)
 	if err != nil {
@@ -444,7 +444,7 @@ func overwriteOpen(file *os.File, c string, off int64, data []byte) error {
 	if _, err := file.WriteAt(data, off); err != nil {
 		return err
 	}
-	return file.Sync()
+	return notSynced(syncFile(file))
 }
 
 // heldLocks は この process が握っている lock の file。unlock を捨てた呼び手の file が GC で閉じて 印が外れるのを防ぐ。
