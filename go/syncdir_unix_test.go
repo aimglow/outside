@@ -42,7 +42,7 @@ func TestSyncDirs_TC_OUT_FS_WRITESYNC_what(t *testing.T) {
 	for _, c := range []struct {
 		name string
 		op   func() error
-		file string // 先に fsync する file ("" = 無い)
+		file string // 先に fsync する file か dir ("" = 無い)
 		dirs []string
 	}{
 		{"WriteFileSync 新しい dir", func() error { return f.WriteFileSync("a/b/c", []byte("x")) }, "a/b/c", []string{".", "a", "a/b"}},
@@ -56,6 +56,14 @@ func TestSyncDirs_TC_OUT_FS_WRITESYNC_what(t *testing.T) {
 		{"OverwriteAt", func() error { return f.OverwriteAt("n/log", 0, []byte("y")) }, "n/log", []string{}},
 		{"Link", func() error { return f.Link("src", "a/b/l") }, "", []string{".", "a", "a/b"}},
 		{"Link 途中の symlink", func() error { return f.Link("src", "s/l") }, "", []string{".", "real", "real/deep"}},
+		{"RenameSync 同じ dir", func() error { return f.RenameSync("a/b/l", "a/b/l2") }, "a/b", []string{".", "a"}},
+		{"RenameSync 根から下へ", func() error { return errors.Join(f.WriteFile("t1", nil), f.RenameSync("t1", "a/b/l2")) }, "a/b", []string{".", "a"}},
+		{"RenameSync 別の dir から", func() error { return f.RenameSync("a/b/l2", "n/l3") }, "n", []string{".", "a/b"}},
+		{"RenameSync 途中の symlink", func() error { return f.RenameSync("n/l3", "s/l4") }, "real/deep", []string{".", "n", "real"}},
+		{"RenameSync 同じ path", func() error { return f.RenameSync("n/log", "n/log") }, "n", []string{"."}},
+		{"RenameSync from の途中の symlink を置き換える", func() error { return errors.Join(f.Symlink("n", "via"), f.RenameSync("via/log", "via")) }, ".", []string{"n"}},
+		{"Rename", func() error { return errors.Join(f.WriteFile("t2", nil), f.Rename("t2", "a/b/l5")) }, "", nil},
+		{"断られた RenameSync", func() error { _ = f.RenameSync("a/b/l5", "real"); return nil }, "", nil},
 		{"WriteFile", func() error { return f.WriteFile("a/b/plain", []byte("x")) }, "", nil},
 		{"在る to への Link", func() error { _ = f.Link("src", "top"); return nil }, "", nil},
 	} {
@@ -107,6 +115,10 @@ func TestSyncDirs_TC_OUT_FS_WRITESYNC_fails(t *testing.T) {
 				t.Errorf("%s の fsync が失敗した Link = %v", fail, err)
 			}
 			wantBody(t, f, "d/l", "x")
+			if err := f.RenameSync("d/src", "d/new"); !errors.Is(err, boom) || !errors.Is(err, outside.ErrNotSynced) {
+				t.Errorf("%s の fsync が失敗した RenameSync = %v", fail, err)
+			}
+			wantBody(t, f, "d/new", "x")
 		})
 	}
 }

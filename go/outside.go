@@ -19,7 +19,7 @@ var (
 	// ErrStopRequested は 止める頼みの signal を受けて ctx が終わった事を表す。StopSignal.Watch の ctx の context.Cause が これに errors.Is で当たり 文に signal の名を含む。
 	ErrStopRequested = rule.ErrStopRequested
 	// ErrNotSynced は 頼んだ変更は全部済んだが disk に残る保証だけが無い事を表す (fsync の失敗。元の誤りも errors.Is で当たる)。
-	// AppendFileSync・WriteFileSync・OverwriteAt・Link が返す。これに当たらない誤りは 変更が済んでいない (一部だけ書けている事はある)。
+	// AppendFileSync・WriteFileSync・OverwriteAt・RenameSync・Link が返す。これに当たらない誤りは 変更が済んでいない (一部だけ書けている事はある)。
 	// 元の誤りが fs.ErrNotExist 等の事もある ∴ 訳を分ける時は これを先に見る。
 	// もう一度 fsync して nil でも 前の分が残るとは言えない (失敗した分を捨てて 次は成功と答える OS が在る)。
 	ErrNotSynced = errors.New("outside: 書いたが disk に残る保証が無い")
@@ -138,7 +138,7 @@ type FS interface {
 	WriteFile(path string, data []byte) error
 	// WriteFileSync は WriteFile と同じ動きの後 file の中身と path を引くのに通る dir (親の dir から根まで。symlink の先も) を
 	// disk に書き終えて (fsync) から nil を返す = nil の後は 電源が落ちても path から data が読める。
-	// 中身の置き換えは WriteFile と同じく途中が見え 途中で落ちれば 欠けうる (欠けを見せない書き方 = 一時の名前へ WriteFileSync してから Link)。
+	// 中身の置き換えは WriteFile と同じく途中が見え 途中で落ちれば 欠けうる (欠けを見せない書き方 = 一時の名前へ WriteFileSync してから Link。在る file を置き換えるなら RenameSync)。
 	// 全部書けたが fsync に失敗した = ErrNotSynced。dir を fsync できない OS (unix の外) では 何も書かずに errors.ErrUnsupported。
 	WriteFileSync(path string, data []byte) error
 	// ReadDir は 名前の順で返す。
@@ -165,7 +165,7 @@ type FS interface {
 	// 無い path は fs.ErrNotExist。dir・普通の file でない物・off が負・off+len(data) が今の file 長を越える は 誤りで 1 byte も書かない。
 	// 空の data は 同じ確かめの後 何も書かずに nil。確かめと書き込みの間に 他の process が file を縮めれば 書いた所まで伸びうる
 	// (縮める相手が居る file は 呼び手が排他を取る)。途中の I/O の誤りの後は 一部だけ書けている事がある。
-	// 全部書けたが fsync に失敗した = ErrNotSynced。
+	// 全部書けたが fsync に失敗した = ErrNotSynced。fsync するのは file の中身だけ = 直前に作った名前や Rename した名前が残る事は 言わない。
 	OverwriteAt(path string, off int64, data []byte) error
 	// TryLock は path の file の排他の印を 待たずに試す。3 つを分けて返す:
 	// 取れた = ok が true (unlock が在る) / 他が握っている = ok が false で err が nil / 測れない = err が在る (握られているとも空いているとも言わない)。
@@ -188,6 +188,11 @@ type FS interface {
 	// Rename は from を to へ移す (両方とも 根の中)。to の親の dir は 在る事。
 	// to に file が在れば 置き換える。to が dir なら 誤り。根は 移せない。from と to が 同じ実体の hard link なら 何もしない (両方とも残る)。
 	Rename(from, to string) error
+	// RenameSync は Rename と同じ動きの後 to を引くのに通る dir (親の dir から根まで) と from の親の dir を disk に書き終えて (fsync) から
+	// nil を返す = nil の後は 電源が落ちても to は 移した物を指す。途中で落ちれば to は 前の物か 移した物の どちらか (dir が違えば from の名前も残りうる)。
+	// from の中身は書き終えない ∴ 欠けを見せずに file を置き換える書き方 = 同じ dir の一時の名前へ WriteFileSync してから RenameSync。
+	// 移せたが fsync に失敗した = ErrNotSynced (戻さない)。他の誤りは 移せていない。dir を fsync できない OS (unix の外) では 何も移さずに errors.ErrUnsupported。
+	RenameSync(from, to string) error
 	// Link は from (普通の file) と同じ実体を指す hard link を to に作り to を引くのに通る dir (親の dir から根まで) を disk に書き終えてから nil を返す。
 	// 中身・権限・FileInfo.ID を共有し 片方を消しても もう片方は残る。同時に呼んだ process のうち 作れるのは 1 つだけ。
 	// to に何か (file・dir・symlink (先が無くても)・根) が在る = 何も変えずに fs.ErrExist / from が無い・to の親の dir が無い = fs.ErrNotExist (親を作らない) /

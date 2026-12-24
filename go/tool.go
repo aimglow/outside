@@ -423,7 +423,11 @@ func (f limitFS) Lstat(p string) (FileInfo, error) {
 }
 
 // Rename は 移す元と 移し先の 両方が 宣言した根の下に在る事を確かめる。
-func (f limitFS) Rename(from, to string) error {
+func (f limitFS) Rename(from, to string) error { return f.rename(from, to, f.inner.Rename) }
+
+func (f limitFS) RenameSync(from, to string) error { return f.rename(from, to, f.inner.RenameSync) }
+
+func (f limitFS) rename(from, to string, op func(from, to string) error) error {
 	cf, err := f.check(from)
 	if err != nil {
 		return err
@@ -432,7 +436,7 @@ func (f limitFS) Rename(from, to string) error {
 	if err != nil {
 		return err
 	}
-	return f.inner.Rename(cf, ct)
+	return op(cf, ct)
 }
 
 // Link は from と to の両方が 宣言した根の下に在る事を確かめる。

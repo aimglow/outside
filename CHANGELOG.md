@@ -592,3 +592,12 @@ exit = 0 違反なし / 1 違反あり / 3 読めない (判定不能)。
 
 - docs: 付け替えの最終の確かめ (operations.md §6 の 5) で `ccark prepush-gate --full` を付けるのは 取り込んだ版で全部を 1 度も回していない時の 1 回だけと決めた。2 回目からは付けず 変えた所と 使い回しの記録で済ませる。demaetei の頼み。
 - 利用する側がやる事: `./scripts/sync-outside.sh docs docs/v0.23.0` で写しを替える。急がない。
+
+## go/v0.40.0 (2026-12-24)
+
+- go: FS に `RenameSync(from, to string) error` を足した。Rename と同じ動きの後 to を引くのに通る dir (親の dir から根まで) と from の親の dir を fsync してから nil を返す。ccark #10633 の頼み。
+  - 欠けを見せずに file を置き換える書き方 = 同じ dir の一時の名前へ WriteFileSync してから RenameSync。from の中身は fsync しない。
+  - 移せたが fsync に失敗した = ErrNotSynced (戻さない)。他の誤りは 移せていない。unix でない OS では 何も移さずに errors.ErrUnsupported。
+- go: OverwriteAt の説明に、fsync するのは file の中身だけで 直前の Rename が残る事は言わない と書いた (動きは変わらない)。
+- mock: SetSyncErr は to を引数にした RenameSync にも効く。
+- 利用する側がやる事: outside.FS を自前で実装している型は RenameSync を足す (埋め込んだ型と outside の mock は 不要)。

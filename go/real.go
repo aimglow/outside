@@ -533,7 +533,11 @@ func (f realFS) Lstat(p string) (FileInfo, error) {
 	return FileInfo{Name: path.Base(c), Size: info.Size(), Mode: info.Mode().Perm(), ModTime: info.ModTime(), BirthTime: birthTime(info), Owner: fileOwner(info), ID: fileID(info)}, nil
 }
 
-func (f realFS) Rename(from, to string) error {
+func (f realFS) Rename(from, to string) error { return f.rename(from, to, false) }
+
+func (f realFS) RenameSync(from, to string) error { return f.rename(from, to, true) }
+
+func (f realFS) rename(from, to string, sync bool) error {
 	r, cf, err := f.open(from)
 	if err != nil {
 		return err
@@ -543,6 +547,9 @@ func (f realFS) Rename(from, to string) error {
 	if err != nil {
 		return err
 	}
+	if sync && !canSyncDir {
+		return renameErr(cf, ct, errors.ErrUnsupported)
+	}
 	if cf == "." || ct == "." {
 		return renameErr(cf, ct, errors.New("根は移せない"))
 	}
@@ -550,17 +557,30 @@ func (f realFS) Rename(from, to string) error {
 	if err != nil {
 		return err
 	}
-	if cf == ct {
+	if cf == ct && !sync {
 		return nil
 	}
-	if src.IsDir() && rule.Within(ct, cf) {
+	if cf != ct && src.IsDir() && rule.Within(ct, cf) {
 		return renameErr(cf, ct, errors.New("dir を 自分の下へは移せない"))
 	}
 	// 移し先の dir は 置き換えない (os.Rename と同じ。OS ごとの違いを出さない)。
-	if dst, err := r.Lstat(ct); err == nil && dst.IsDir() {
+	if dst, err := r.Lstat(ct); cf != ct && err == nil && dst.IsDir() {
 		return renameErr(cf, ct, errors.New("移し先に dir が在る"))
 	}
-	return r.Rename(cf, ct)
+	if !sync {
+		return r.Rename(cf, ct)
+	}
+	// 移した後は from の途中の symlink が置き換わっている事がある ∴ dir は 移す前に解く。
+	dirs, err := renameDirs(r, cf, ct)
+	if err != nil {
+		return err
+	}
+	if cf != ct {
+		if err := r.Rename(cf, ct); err != nil {
+			return err
+		}
+	}
+	return syncAll(r, dirs)
 }
 
 // Link は os.Root.Link (在る to には EEXIST) の後 to を引くのに通る dir を fsync する。

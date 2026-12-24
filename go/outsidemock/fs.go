@@ -605,9 +605,10 @@ func (f *FS) OverwriteAt(p string, off int64, data []byte) error {
 	return f.syncErr("overwrite", c, r)
 }
 
-// SetSyncErr は path p を書く AppendFileSync・WriteFileSync・OverwriteAt と p を to にする Link の fsync を失敗させる。
+// SetSyncErr は path p を書く AppendFileSync・WriteFileSync・OverwriteAt と p を to にする RenameSync・Link の fsync を失敗させる。
 // 中身の変更は全部済み 返す誤りは outside.ErrNotSynced と err の両方に errors.Is で当たる (real と同じ)。err が nil なら 元に戻す。
 // file が無くてもよい (symlink は 今の先へ辿る)。同じ木の View にも効く。fsync しない WriteFile・AppendFile 等には効かない。
+// to に symlink が在る RenameSync には効かない (RenameSync は link 自身を置き換え p は その先を指す)。
 func (f *FS) SetSyncErr(p string, err error) error {
 	return f.setErr(f.st.syncErrs, p, err)
 }
@@ -743,6 +744,16 @@ func renameErr(from, to string, err error) error {
 // Rename は file・symlink (辿らない)・dir (中身ごと) を移す。to に file か symlink が在れば 置き換え、dir が在れば 誤り。
 func (f *FS) Rename(from, to string) error {
 	f.record("Rename", from, to)
+	return f.rename(from, to, false)
+}
+
+// RenameSync は Rename と同じ (memory の木に 書き終わりの待ちは無い)。記録の名前で Rename と見分ける。fsync の失敗は SetSyncErr(to) で起こす。
+func (f *FS) RenameSync(from, to string) error {
+	f.record("RenameSync", from, to)
+	return f.rename(from, to, true)
+}
+
+func (f *FS) rename(from, to string, sync bool) error {
 	cf, err := rule.CleanRel(from)
 	if err != nil {
 		return err
@@ -764,12 +775,18 @@ func (f *FS) Rename(from, to string) error {
 	if err != nil {
 		return err
 	}
+	synced := func() error {
+		if !sync {
+			return nil
+		}
+		return f.syncErr("rename", ct, rt)
+	}
 	src, dst := f.st.nodes[rf], f.st.nodes[rt]
 	if src == nil {
 		return renameErr(cf, ct, fs.ErrNotExist)
 	}
 	if src == dst {
-		return nil // 同じ path か 同じ実体の hard link。何もしない (両方とも残る。real は OS がこう振る舞う)。
+		return synced() // 同じ path か 同じ実体の hard link。何もしない (両方とも残る。real は OS がこう振る舞う)。
 	}
 	isDir := src.kind == kindDir
 	if isDir && rule.Within(rt, rf) {
@@ -798,7 +815,7 @@ func (f *FS) Rename(from, to string) error {
 	for name, n := range moved {
 		f.st.nodes[name] = n
 	}
-	return nil
+	return synced()
 }
 
 // Link は from の file と 同じ実体を指す hard link を to に置く (中身・権限・時刻・持ち主・識別を共有する)。誤りの組は real と同じ。

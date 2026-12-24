@@ -306,6 +306,17 @@ cases:
       中身・権限は WriteFile と同じ。最初に file、後に path を引くのに通る dir の全て (symlink の先と symlink を持つ dir も) を fsync する。WriteFile と 断られた Link は fsync しない。
       fsync の失敗は どの段でも その誤りが返り Link の to は残る。
 
+  - id: TC-OUT-FS-RENAMESYNC
+    requirement: REQ-OUT-CONTRACT
+    behavior: RenameSync は Rename と同じ動きをし 名前の付け替えが残るのに要る dir を全部 fsync してから nil を返す。
+    input: >
+      real と mock に同じ組 = 在る file を置き換える / to が symlink / dir ごと / 途中の symlink / 同じ path・同じ実体の hard link / from の途中の symlink を置き換える /
+      from が無い・to の親が無い・親が file・to が dir・自分の下・根・根の外 (同じ引数の Rename と比べる) / RunTool の fs_roots の外 (from と to)。
+      real (unix) だけ = TC-OUT-FS-WRITESYNC と同じ差し替えで fsync した dir の組と順・段ごとの失敗。mock だけ = 記録・SetSyncErr。
+    expect: >
+      移した後の中身は Rename と同じ。最初に to の親の dir、後に to を引くのに通る dir と from の親の dir を fsync する。Rename と 断られた RenameSync は fsync しない。
+      移せない時の区分は Rename と同じで 何も変わらず ErrNotSynced に当たらない。fsync の失敗は どの段でも ErrNotSynced と元の誤りに当たり 移した後のまま残る。
+
   - id: TC-OUT-FS-TRYRLOCK
     requirement: REQ-OUT-CONTRACT
     behavior: TryRLock は 共有の印を待たずに試し 読み手どうしは同時に取れ TryLock とは取り合う。無い file を作らない。
@@ -325,7 +336,7 @@ cases:
       real (unix) だけ = TC-OUT-FS-WRITESYNC と同じ差し替えで fsync した物の組と 段ごとの失敗。mock だけ = SetSyncErr を置く (無い file・symlink 越し・View から)・外す。
     expect: >
       中身は足した順で 権限は FS の物。同時に足した行は 40 行とも 1 行のまま在る。最初に file、後に dir を fsync する (在る file へ足す時も)。
-      fsync の失敗は ErrNotSynced と元の誤りに当たり 変更は済んでいる (AppendFileSync・WriteFileSync・OverwriteAt・Link)。書けない時の誤りは ErrNotSynced に当たらない。
+      fsync の失敗は ErrNotSynced と元の誤りに当たり 変更は済んでいる (AppendFileSync・WriteFileSync・OverwriteAt・RenameSync・Link)。書けない時の誤りは ErrNotSynced に当たらない。
       SetSyncErr は WriteFile・AppendFile に効かず 外せば nil に戻る。
 
   - id: TC-OUT-SESSION-DETACH
