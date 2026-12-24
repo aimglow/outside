@@ -1141,20 +1141,21 @@ func checkExec(c Cmd) error {
 // Run は 子 process を起こす。子は 親の環境変数に cmd.Env を足した物を受ける。
 // ctx の終わりで止めた時は Result.Killed = true で 誤りは ctx の誤りを包む。
 func (p realProc) Run(ctx context.Context, c Cmd) (Result, error) {
+	none := Result{ExitCode: rule.NoExitCode}
 	file, ok := p.programs[c.Name]
 	if !ok {
-		return Result{}, fmt.Errorf("%w: %s", ErrUndeclaredProgram, c.Name)
+		return none, fmt.Errorf("%w: %s", ErrUndeclaredProgram, c.Name)
 	}
 	if err := checkOutput(c); err != nil {
-		return Result{}, err
+		return none, err
 	}
 	if c.InheritStdin && (c.KillGroup || c.NewSession) && isTerminal(os.Stdin) {
-		return Result{}, fmt.Errorf("outside: program %s: 標準入力が端末の時 InheritStdin と KillGroup・NewSession は 一緒に使えない (前景から外れた子は 端末を読んだ所で止まる)", c.Name)
+		return none, fmt.Errorf("outside: program %s: 標準入力が端末の時 InheritStdin と KillGroup・NewSession は 一緒に使えない (前景から外れた子は 端末を読んだ所で止まる)", c.Name)
 	}
 	if file == "" {
 		found, err := exec.LookPath(c.Name)
 		if err != nil {
-			return Result{}, fmt.Errorf("outside: program %s が見つからない: %w", c.Name, err)
+			return none, fmt.Errorf("outside: program %s が見つからない: %w", c.Name, err)
 		}
 		file = found
 	}
@@ -1164,7 +1165,7 @@ func (p realProc) Run(ctx context.Context, c Cmd) (Result, error) {
 	if c.NewSession {
 		attr, err := newSessionAttr()
 		if err != nil {
-			return Result{}, fmt.Errorf("outside: program %s: %w", c.Name, err)
+			return none, fmt.Errorf("outside: program %s: %w", c.Name, err)
 		}
 		cmd.SysProcAttr = attr
 	}
@@ -1178,7 +1179,7 @@ func (p realProc) Run(ctx context.Context, c Cmd) (Result, error) {
 	if c.StdinReader != nil {
 		f, err := newStdinFeed(c.StdinReader)
 		if err != nil {
-			return Result{}, fmt.Errorf("outside: program %s: %w", c.Name, err)
+			return none, fmt.Errorf("outside: program %s: %w", c.Name, err)
 		}
 		feed = f
 		cmd.Stdin = f.child
@@ -1204,7 +1205,7 @@ func (p realProc) Run(ctx context.Context, c Cmd) (Result, error) {
 		g, err := newKillGroup(cmd, grace, stop, hooks.beforeKill)
 		if err != nil {
 			feed.started(false)
-			return Result{}, fmt.Errorf("outside: program %s: %w", c.Name, err)
+			return none, fmt.Errorf("outside: program %s: %w", c.Name, err)
 		}
 		group = g
 	} else {
@@ -1227,18 +1228,20 @@ func (p realProc) Run(ctx context.Context, c Cmd) (Result, error) {
 		group.finish()
 	}
 	readErr := feed.finish()
-	res := Result{Stdout: stdout.buf.Bytes(), Stderr: stderr.Bytes(), StdoutTruncated: stdout.truncated, Usage: processUsage(cmd.ProcessState)}
+	res := Result{ExitCode: rule.NoExitCode, Stdout: stdout.buf.Bytes(), Stderr: stderr.Bytes(), StdoutTruncated: stdout.truncated, Usage: processUsage(cmd.ProcessState)}
 	// 起こす前に ctx が終わっていた時 (cmd.Process が無い) も ctx の終わりで止めた事にする。
 	if ctxErr := ctx.Err(); ctxErr != nil && (stop.marked() || cmd.Process == nil) {
-		res.Killed = true
+		res.Killed = true // 止めた子の code は 結果にしない
 		if err != nil && errors.Is(err, ctxErr) {
 			return res, fmt.Errorf("outside: program %s: %w", c.Name, err)
 		}
 		return res, fmt.Errorf("outside: program %s を ctx の終わりで止めた: %w (%v)", c.Name, ctxErr, err)
 	}
+	if cmd.ProcessState != nil {
+		res.ExitCode = cmd.ProcessState.ExitCode() // signal で死んだ子は NoExitCode
+	}
 	var ee *exec.ExitError
 	if errors.As(err, &ee) && ee.ExitCode() >= 0 {
-		res.ExitCode = ee.ExitCode()
 		err = nil
 	}
 	if err == nil && readErr != nil {

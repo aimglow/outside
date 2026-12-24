@@ -485,7 +485,7 @@ type limitProc struct {
 
 func (p limitProc) Run(ctx context.Context, cmd Cmd) (Result, error) {
 	if !p.names[cmd.Name] {
-		return Result{}, fmt.Errorf("%w: %s", ErrUndeclaredProgram, cmd.Name)
+		return Result{ExitCode: rule.NoExitCode}, fmt.Errorf("%w: %s", ErrUndeclaredProgram, cmd.Name)
 	}
 	return p.inner.Run(ctx, cmd)
 }

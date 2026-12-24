@@ -61,7 +61,7 @@ func runUntilReady(t *testing.T, role, arg string, group bool, act func(p outsid
 	return out.res, out.err
 }
 
-// TC-OUT-PROC-SIGNALED (real): signal で死んだ子は 誤りで返り ExitCode に数字が入らない。signal を送る相手は この test が起こした子だけ。
+// TC-OUT-PROC-SIGNALED (real): signal で死んだ子は 誤りで返り ExitCode は -1。signal を送る相手は この test が起こした子だけ。
 func TestProc_TC_OUT_PROC_SIGNALED_Real(t *testing.T) {
 	send := func(sig syscall.Signal) func(outside.Proc, int, func()) {
 		return func(p outside.Proc, pid int, _ func()) {
@@ -77,8 +77,8 @@ func TestProc_TC_OUT_PROC_SIGNALED_Real(t *testing.T) {
 					t.Skip("この process が SIGHUP を無視して起こされた (nohup 等) ため 子も継ぎ SIGHUP で死なない")
 				}
 				res, err := runUntilReady(t, "sleep", "term", group, send(sig))
-				if err == nil || res.ExitCode != 0 || res.Killed || errors.Is(err, context.Canceled) {
-					t.Errorf("Run = %+v, %v (want ctx でない誤り・ExitCode 0・Killed = false)", res, err)
+				if err == nil || res.ExitCode != -1 || res.Killed || errors.Is(err, context.Canceled) {
+					t.Errorf("Run = %+v, %v (want ctx でない誤り・ExitCode -1・Killed = false)", res, err)
 				}
 				var ee *exec.ExitError
 				if !errors.As(err, &ee) {
@@ -99,8 +99,8 @@ func TestProc_TC_OUT_PROC_SIGNALED_Real(t *testing.T) {
 	t.Run("ctx で止めた子が code を返しても ExitCode に入れない", func(t *testing.T) {
 		// KillGroup は SIGTERM から始めるので 子は 5 で終える。
 		res, err := runUntilReady(t, "trap-exit", "5", true, func(_ outside.Proc, _ int, cancel func()) { cancel() })
-		if !errors.Is(err, context.Canceled) || res.ExitCode != 0 || !res.Killed {
-			t.Errorf("Run = %+v, %v (want context.Canceled・ExitCode 0・Killed)", res, err)
+		if !errors.Is(err, context.Canceled) || res.ExitCode != -1 || !res.Killed {
+			t.Errorf("Run = %+v, %v (want context.Canceled・ExitCode -1・Killed)", res, err)
 		}
 	})
 }

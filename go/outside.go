@@ -343,8 +343,9 @@ const defaultKillGrace = 5 * time.Second
 
 // Result は 子 process の結果。0 以外の ExitCode も 誤りではなく Result で返る。
 type Result struct {
-	// ExitCode は 子が自分で終えた時の code。signal で死んだ子と ctx の終わりで止めた子は code が無く Run が誤りを返し ここは 0 (合格の 0 ではない)
-	// = 誤りを先に見る。signal を受けた子が 自分で code を返した時 (shell の 128+番号 等) は その code で 誤り無し。
+	// ExitCode は 子が自分で終えた時の code。子が code を返していない時 (起こせない・signal で死んだ・ctx の終わりで止めた) は -1 で Run は必ず誤りを返す。
+	// signal を受けた子が 自分で code を返した時 (shell の 128+番号 等) は その code で 誤り無し。
+	// 誤りが在っても 子が自分で終えていれば (StdinReader・writer の誤り、出力の pipe の待ちを切った時) その code = 0 もありうる ゆえ 誤りを先に見る。
 	ExitCode int
 	Stdout   []byte
 	Stderr   []byte

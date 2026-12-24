@@ -342,6 +342,7 @@ func Fixed(r outside.Result) func(outside.Cmd) outside.Result {
 // Run の ctx が終わった時に BeforeKill を呼び終えてから 同じ Cause で終わる (real の 止める前に呼ぶ順)。
 // 関数が ctx を見ずに戻っても Run の ctx が終わっていれば BeforeKill を呼んでから Killed = true を返す。
 func (p *Proc) Run(ctx context.Context, cmd outside.Cmd) (outside.Result, error) {
+	none := outside.Result{ExitCode: rule.NoExitCode}
 	p.record("Run", append([]string{cmd.Name}, cmd.Args...)...)
 	p.mu.Lock()
 	p.cmds = append(p.cmds, cmd)
@@ -349,25 +350,25 @@ func (p *Proc) Run(ctx context.Context, cmd outside.Cmd) (outside.Result, error)
 	terminal := p.terminalStdin
 	p.mu.Unlock()
 	if !ok {
-		return outside.Result{}, fmt.Errorf("%w: %s", outside.ErrUndeclaredProgram, cmd.Name)
+		return none, fmt.Errorf("%w: %s", outside.ErrUndeclaredProgram, cmd.Name)
 	}
 	if cmd.StdoutLimit < 0 {
-		return outside.Result{}, fmt.Errorf("outsidemock: StdoutLimit が負 (%d)", cmd.StdoutLimit)
+		return none, fmt.Errorf("outsidemock: StdoutLimit が負 (%d)", cmd.StdoutLimit)
 	}
 	if cmd.Stdout != nil && cmd.StdoutLimit > 0 {
-		return outside.Result{}, errors.New("outsidemock: Stdout の writer と StdoutLimit は 一緒に渡せない")
+		return none, errors.New("outsidemock: Stdout の writer と StdoutLimit は 一緒に渡せない")
 	}
 	if cmd.Stdin != nil && cmd.StdinReader != nil {
-		return outside.Result{}, errors.New("outsidemock: Stdin と StdinReader は 一緒に渡せない")
+		return none, errors.New("outsidemock: Stdin と StdinReader は 一緒に渡せない")
 	}
 	if cmd.InheritStdin && (cmd.Stdin != nil || cmd.StdinReader != nil) {
-		return outside.Result{}, errors.New("outsidemock: InheritStdin と Stdin・StdinReader は 一緒に渡せない")
+		return none, errors.New("outsidemock: InheritStdin と Stdin・StdinReader は 一緒に渡せない")
 	}
 	if cmd.InheritStdin && (cmd.KillGroup || cmd.NewSession) && terminal {
-		return outside.Result{}, errors.New("outsidemock: 標準入力が端末の時 InheritStdin と KillGroup・NewSession は 一緒に使えない")
+		return none, errors.New("outsidemock: 標準入力が端末の時 InheritStdin と KillGroup・NewSession は 一緒に使えない")
 	}
 	if err := ctx.Err(); err != nil {
-		return outside.Result{Killed: true}, err
+		return outside.Result{Killed: true, ExitCode: rule.NoExitCode}, err
 	}
 	p.mu.Lock()
 	pid := runPidBase + p.runPids
@@ -381,6 +382,9 @@ func (p *Proc) Run(ctx context.Context, cmd outside.Cmd) (outside.Result, error)
 	var err error
 	if fn != nil {
 		res, err = fn(child.ctx, cmd)
+		if err != nil && res.ExitCode == 0 {
+			res.ExitCode = rule.NoExitCode // 誤りだけを決めた関数 = 子は code を返していない
+		}
 	}
 	ctxErr := child.finish()
 	res = limitStdout(res, cmd.StdoutLimit)
@@ -390,7 +394,7 @@ func (p *Proc) Run(ctx context.Context, cmd outside.Cmd) (outside.Result, error)
 	}
 	if ctxErr != nil {
 		res.Killed = true
-		res.ExitCode = 0 // 止めた子の code は 結果にしない (real と同じ)
+		res.ExitCode = rule.NoExitCode // 止めた子の code は 結果にしない (real と同じ)
 		return res, ctxErr
 	}
 	return res, err

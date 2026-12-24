@@ -254,7 +254,7 @@ func TestRunTool_TC_OUT_RUNTOOL_OK(t *testing.T) {
 				if _, err := s.Proc.Run(ctx, outside.Cmd{Name: "toolx"}); err != nil {
 					t.Errorf("Run(toolx) = %v", err)
 				}
-				if _, err := s.Proc.Run(ctx, outside.Cmd{Name: "other"}); !errors.Is(err, outside.ErrUndeclaredProgram) {
+				if res, err := s.Proc.Run(ctx, outside.Cmd{Name: "other"}); !errors.Is(err, outside.ErrUndeclaredProgram) || res.ExitCode != -1 {
 					t.Errorf("宣言に無い program が起きた: %v", err)
 				}
 				if p, err := s.Proc.LookPath("toolx"); err != nil || p != "/opt/bin/toolx" {
