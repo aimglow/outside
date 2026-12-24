@@ -601,3 +601,11 @@ exit = 0 違反なし / 1 違反あり / 3 読めない (判定不能)。
 - go: OverwriteAt の説明に、fsync するのは file の中身だけで 直前の Rename が残る事は言わない と書いた (動きは変わらない)。
 - mock: SetSyncErr は to を引数にした RenameSync にも効く。
 - 利用する側がやる事: outside.FS を自前で実装している型は RenameSync を足す (埋め込んだ型と outside の mock は 不要)。
+
+## go/v0.41.0 (2026-12-25)
+
+- go: signal で死んだ子の `Proc.Run` の返し方を 口の約束と test にした (TC-OUT-PROC-SIGNALED。real の動きは変わらない)。ccark #10655 の頼み。
+  - 外から届いた signal (HUP・TERM・KILL 等) で死んだ子 = 誤りが在り ExitCode 0・Killed = false。ctx の終わりで止めた子 = 誤りが在り ExitCode 0・Killed = true。どちらの 0 も 合格の 0 ではない = 誤りを先に見る。
+  - signal を受けた子が 自分で code を返した時 (shell 等が 中の program の死を 128+番号 で返す時も) は その code で 誤り無し。
+- mock: ctx の終わりで止めた時 関数が返した ExitCode を 0 にする (real に合わせた)。
+- 利用する側がやる事: 無い。ctx で止めた mock の子の ExitCode を見ている test が在れば 0 に直す。

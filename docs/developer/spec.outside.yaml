@@ -146,6 +146,16 @@ cases:
       real: Run は ctx の誤りを包み Killed = true。孫の pid に signal 0 が届かない (止まっている)。SIGTERM を無視する子も KillGrace の後に止まる。自分で終えた子は Killed = false で誤り無し。
       mock: Killed = true と ctx の誤り。Cmds() に KillGroup・KillGrace が残る。
 
+  - id: TC-OUT-PROC-SIGNALED
+    requirement: REQ-OUT-CONTRACT
+    behavior: signal で死んだ子と ctx で止めた子の Run は 誤りを返し ExitCode に数字を入れない。signal を受けて自分で終えた子は その code で 誤り無し。
+    input: >
+      real = test が起こした子へ SIGHUP・SIGTERM・SIGKILL を送る (KillGroup の有無の両方。SIGHUP を無視して起こされた process の中では SIGHUP の分だけ飛ばす) / SIGTERM を受けて 5 で終える子へ SIGTERM を送る / 同じ子を ctx で止める。
+      mock = 誤りを返す関数 / ctx を見て ExitCode 5 を返す関数を ctx で止める。
+    expect: >
+      real: signal で死んだ子は 誤りが在り exec.ExitError の signal が送った物と同じ・ExitCode 0・Killed = false・ctx の誤りに当たらない。自分で終えた子は ExitCode 5 で 誤り無し。ctx で止めた子は Killed = true・ctx の誤り・ExitCode 0。
+      mock: 関数の誤りが そのまま返り ExitCode 0・Killed = false。ctx で止めた時は Killed = true・ctx の誤り・ExitCode 0。
+
   - id: TC-OUT-PROC-NEW-SESSION
     requirement: REQ-OUT-CONTRACT
     behavior: >

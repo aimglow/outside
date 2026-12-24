@@ -390,6 +390,7 @@ func (p *Proc) Run(ctx context.Context, cmd outside.Cmd) (outside.Result, error)
 	}
 	if ctxErr != nil {
 		res.Killed = true
+		res.ExitCode = 0 // 止めた子の code は 結果にしない (real と同じ)
 		return res, ctxErr
 	}
 	return res, err

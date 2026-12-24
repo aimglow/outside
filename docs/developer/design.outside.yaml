@@ -222,6 +222,8 @@ ports:
         Cmd.KillGroup が true なら 子を 新しい process group で起こし ctx が終わった時 group 全体 (孫まで) へ SIGTERM、Cmd.KillGrace (0 なら 5s) の後に まだ居れば SIGKILL を送る。
         false なら 今までどおり 子だけを止める。ctx の終わりで止めた時は Result.Killed = true で 誤りは ctx の誤りを包む (子が自分で終えた時は Killed = false)。
         process group を持たない OS (unix でない) で KillGroup は 誤り (黙って子だけを止めない)。
+        子が signal で死んだ時 (外から届いた HUP・TERM・KILL 等) は 終了の code が無い ∴ Run は 誤り (exec.ExitError を包む) を返し Killed = false・ExitCode = 0。ctx の終わりで止めた時も ExitCode は 0 (子が code を返していても 入れない)。
+        この 0 は 合格の 0 ではない = 呼び手は 誤りを先に見て 誤りが在れば ExitCode を結果と読まない。signal を受けた子が 自分で code を返して終えた時 (shell 等が 中の program の死を 128+番号 で返す時も) は その code が ExitCode で 誤り無し。
         Cmd.NewSession が true なら Run は 子を 新しい session の頭 (setsid) で起こす。子は 親の制御端末を継がず /dev/tty を開けない (端末へ直に問う program を 端末の無い形で走らせる時に使う)。
         標準入力・標準出力・標準誤り・終わりを待つ事・ctx の終わりの扱いは false の時と同じ (切り離さない。切り離すのは Start)。端末からの signal (SIGINT・SIGHUP) は 子に届かなくなる = 止めるのは ctx だけ。
         KillGroup と一緒に使える (新しい session の頭は 新しい process group の頭でもある = pid が group の番号になり group 全体への signal は同じに効く)。NewSession だけなら ctx の終わりで 子だけを止める。
