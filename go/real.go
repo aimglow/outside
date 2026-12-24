@@ -56,6 +56,9 @@ func NewEnv() Env { return realEnv{} }
 
 func (realEnv) Lookup(name string) (string, bool) { return os.LookupEnv(name) }
 
+// LookupUntracked は os を通らずに引く (os.LookupEnv は 名前を test の入力の記録 (-test.testlogfile) に書く)。
+func (realEnv) LookupUntracked(name string) (string, bool) { return syscall.Getenv(name) }
+
 func (realEnv) Names() []string { return rule.EnvNames(os.Environ()) }
 
 func (realEnv) Set(name, value string) error {
@@ -89,7 +92,10 @@ type realFS struct {
 	dirPerm  fs.FileMode
 }
 
-// NewFS は root を根とする口を返す。作る file は 0644・dir は 0755。root が dir として在らなければ 誤り。
+// NewFS は root を根とする口を返す。作る file は 0644・dir は 0755。root が dir として在らなければ 誤り
+// (無い = fs.ErrNotExist / 辿る権限が無い = fs.ErrPermission / root か その途中が dir でない = syscall.ENOTDIR に errors.Is で当たる。symlink は 先を見る)。
+// root を開かずに確かめる ∴ root も その親も 読む権限は要らず 辿れれば足りる (絶対 path の dir が在るかだけを見る時にも使える)。中を触る時に 初めて root を開く。
+// NewPrivateFS・NewReadOnlyFS・NewExecFS も 同じ確かめと誤り。
 func NewFS(root string) (FS, error) {
 	return newRealFS(root, 0o644, 0o755)
 }
@@ -118,7 +124,7 @@ func newRealFS(root string, filePerm, dirPerm fs.FileMode) (FS, error) {
 		return nil, fmt.Errorf("outside: FS の根が無い: %w", err)
 	}
 	if !info.IsDir() {
-		return nil, fmt.Errorf("outside: FS の根が dir ではない: %s", root)
+		return nil, fmt.Errorf("outside: FS の根が dir ではない: %s: %w", root, syscall.ENOTDIR)
 	}
 	return realFS{root: root, filePerm: filePerm, dirPerm: dirPerm}, nil
 }

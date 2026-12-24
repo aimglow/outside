@@ -13,7 +13,7 @@ import (
 // 期待の表は 設計書の ports.backend_and_tools を写した物 (設計書の file は test から読まない)。
 var designPorts = map[string][]string{
 	"Clock":      {"Now", "Sleep", "NewTimer", "NewTicker", "After"},
-	"Env":        {"Lookup", "Names", "Set", "Unset"},
+	"Env":        {"Lookup", "LookupUntracked", "Names", "Set", "Unset"},
 	"FS":         {"ReadFile", "WriteFile", "WriteFileSync", "ReadDir", "Stat", "Remove", "Open", "AppendFile", "AppendFileSync", "CreateExclusive", "OverwriteAt", "TryLock", "MkdirAll", "Lstat", "Rename", "Link", "RemoveAll", "Symlink", "Readlink"},
 	"Proc":       {"Run", "LookPath", "Exec", "Start", "Signal", "SignalGroup", "SetNice", "SetNiceGroup"},
 	"Workdir":    {"New", "Path", "Cleanup", "FS"},

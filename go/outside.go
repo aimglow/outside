@@ -67,6 +67,9 @@ type Ticker interface {
 type Env interface {
 	// Lookup は name の値を返す。無い名前は ok=false。
 	Lookup(name string) (value string, ok bool)
+	// LookupUntracked は Lookup と同じ値を返すが 読んだ事を go の test の入力に記録させない (Lookup の値が変われば test の cache は外れ LookupUntracked では外れない)。
+	// 結果が その値に依らない読み (test の入口で HOME 等を 退避の先へ置き換えるために前の値を見る) だけに使う。依るのに使うと 古い合格が残る。
+	LookupUntracked(name string) (value string, ok bool)
 	// Names は 今 在る環境変数の名前を 名前の順で返す (値は返さない。値は Lookup で引く)。返した slice を書き換えても 環境は変わらない。
 	// 名前を前もって知らない物を探す時 (前方一致で見つけて Cmd.Unset で外す・Lookup で値を引く) に使う。
 	// RunTool の Env は 宣言に在る名前のうち 今 在る物だけを返す。

@@ -560,3 +560,17 @@ exit = 0 違反なし / 1 違反あり / 3 読めない (判定不能)。
   - これに当たらない誤りは 変更が済んでいない (一部だけ書けている事はある)。もう一度 fsync して nil でも 前の分が残るとは言えない。
 - mock: `SetSyncErr(path, err)` で上の 4 つの口の fsync を失敗させる (中身は変わる)。nil で元に戻す。
 - 利用する側がやる事: outside.FS を自前で実装している型は AppendFileSync を足す (埋め込んだ型と outside の mock は 不要)。
+
+## go/v0.38.0 (2026-12-24)
+
+- go: Env に `LookupUntracked(name string) (value string, ok bool)` を足した。Lookup と同じ値を返すが 読んだ事を go の test の入力に記録させない (値が変わっても test の cache は外れない)。ccark #10544 の頼み。
+  - 結果が その値に依らない読み (test の入口で HOME 等を置き換えるために前の値を見る) だけに使う。依る読みに使うと 古い合格が残る。
+  - 値を並べた一覧 (os.Environ の形) は 足さない (設計の Env の rule)。RunTool の Env は 宣言に在る名前だけを返す。mock は Lookup と同じで 記録の名前が LookupUntracked。
+- go: NewFS・NewPrivateFS・NewReadOnlyFS・NewExecFS の 根が dir でない時の誤りが syscall.ENOTDIR に errors.Is で当たるようにした。ccark #10544 の頼み。
+  - 根の確かめは root を開かない ∴ root も その親も 読めなくても 辿れれば通る (前からの動き。口の約束と test にした)。絶対 path の dir が在るかを見る口は これで足りる。
+- 利用する側がやる事: outside.Env を自前で実装している型は LookupUntracked を足す (埋め込んだ型と outside の mock は 不要)。
+
+## docs/v0.21.0 (2026-12-24)
+
+- docs: `os.Environ` の受け先を go の `Env` (`Names`・`Lookup`・`LookupUntracked`) に決めた (app-rules.md §2)。
+- 利用する側がやる事: `./scripts/sync-outside.sh docs docs/v0.21.0` で写しを替える。口は go/v0.38.0 から在る。

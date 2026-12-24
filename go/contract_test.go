@@ -119,6 +119,14 @@ func envContract(t *testing.T, e outside.Env) {
 	if v, ok := e.Lookup(envAbsent); ok || v != "" {
 		t.Errorf("Lookup(%s) = %q, %v", envAbsent, v, ok)
 	}
+	for name, want := range map[string]string{envSet: "value", envEmpty: ""} {
+		if v, ok := e.LookupUntracked(name); !ok || v != want {
+			t.Errorf("LookupUntracked(%s) = %q, %v (want %q)", name, v, ok, want)
+		}
+	}
+	if v, ok := e.LookupUntracked(envAbsent); ok || v != "" {
+		t.Errorf("LookupUntracked(%s) = %q, %v", envAbsent, v, ok)
+	}
 	names := e.Names()
 	if !slices.IsSorted(names) || len(slices.Compact(slices.Clone(names))) != len(names) {
 		t.Errorf("Names が 名前の順でないか 重なる: %v", names)

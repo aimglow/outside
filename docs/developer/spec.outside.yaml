@@ -356,6 +356,21 @@ cases:
       = の無い物・使えない名前・重なりは Names に載らない。RunTool の Names は 宣言に在り 今 在る名前だけ。real の子は Set の値を受ける。
       mock は 機体の環境変数を変えない (os.LookupEnv で 変わっていない)。宣言に無い名前の Set・Unset は ErrUndeclaredEnv で mock の表は 変わらない。
 
+  - id: TC-OUT-ENV-UNTRACKED
+    requirement: REQ-OUT-CONTRACT
+    behavior: LookupUntracked は Lookup と同じ値を返し 読んだ名前を go の test の入力の記録に残さない。
+    input: >
+      real と mock に同じ組 = 値が在る・値が空・無い 名前 / RunTool の宣言に在る・無い名前。
+      real = この test 自身を -test.testlogfile を付けて子として起こし 子が LookupUntracked・Lookup・Names を呼ぶ。
+    expect: 値と在るかは Lookup と同じ。宣言に無い名前は 無い。記録の file に Lookup の名前は在り LookupUntracked の名前は無い。
+
+  - id: TC-OUT-FS-ROOT
+    requirement: REQ-OUT-CONTRACT
+    behavior: NewFS・NewPrivateFS・NewReadOnlyFS・NewExecFS の根の確かめは 辿る権限だけで答え 無い・権限が無い・dir でない を分けて返す。
+    input: >
+      real (unix) だけ (mock の FS は 根の path を持たない)。読めないが辿れる dir (0311) と その中の dir・0000 の dir・dir を指す symlink・無い path・先の無い symlink・file・file を指す symlink・file の下 / 辿れない dir (0600) の中の dir。
+    expect: 在る dir は 誤り無し。他は fs.ErrNotExist・fs.ErrPermission・syscall.ENOTDIR の うち 当てはまる 1 つだけに当たる。
+
   - id: TC-OUT-ENV-MOCK
     requirement: REQ-OUT-MOCK
     behavior: mock の Env は 渡した表の値だけを返す。

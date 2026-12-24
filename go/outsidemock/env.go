@@ -26,6 +26,16 @@ func NewEnv(vars map[string]string) *Env {
 
 func (e *Env) Lookup(name string) (string, bool) {
 	e.record("Lookup", name)
+	return e.lookup(name)
+}
+
+// LookupUntracked は Lookup と同じ。記録の名前で見分ける (mock は どちらも 機体の環境変数を読まない)。
+func (e *Env) LookupUntracked(name string) (string, bool) {
+	e.record("LookupUntracked", name)
+	return e.lookup(name)
+}
+
+func (e *Env) lookup(name string) (string, bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	v, ok := e.vars[name]

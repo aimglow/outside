@@ -135,6 +135,12 @@ func TestRunTool_TC_OUT_ENV_SET_Declared(t *testing.T) {
 		if got := s.Env.Names(); !slices.Equal(got, []string{"ALLOWED"}) {
 			t.Errorf("Names = %v (want 宣言に在り 今 在る ALLOWED だけ)", got)
 		}
+		if v, ok := s.Env.LookupUntracked("ALLOWED"); !ok || v == "" {
+			t.Errorf("宣言に在る名前の LookupUntracked = %q, %v", v, ok)
+		}
+		if v, ok := s.Env.LookupUntracked("OTHER"); ok || v != "" {
+			t.Errorf("宣言に無い名前の LookupUntracked = %q, %v (want 無い)", v, ok)
+		}
 		if err := s.Env.Set("ALLOWED", "changed"); err != nil {
 			t.Errorf("宣言に在る名前の Set = %v", err)
 		}

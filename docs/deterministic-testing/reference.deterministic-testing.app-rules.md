@@ -28,7 +28,7 @@ test を書く前に ccark の `docs/conventions/test-writing.md`（R0〜R7・V1
 | **時刻・タイマー** | `time.Now`, `time.Sleep`, `new Date()`, `Date.now()`, `DateTime.now()` | `libs/outside/{go,next,angular,flutter}` の `Clock` / `now` |
 | **ファイルシステム** | `os.*`, `node:fs`, `dart:io`, `Directory.current`, `os.TempDir`, `syscall.Stat_t`（file の持ち主・実体の識別・作成時刻） | `libs/outside/{go,next,flutter}` の `Fs`（仮想パス `/virtual/...` のみ使用。`Stat_t` の値は go の `FileInfo` の `Owner`・`ID`・`BirthTime`） |
 | **file の排他** | `syscall.Flock` | `libs/outside/go` の `FS.TryLock`（待たずに試す。待ちの周回は `Clock`） |
-| **環境変数** | `os.Getenv`, `process.env`, `Platform.environment` | `libs/outside/{go,next,flutter}` の `Getenv` / `env` |
+| **環境変数** | `os.Getenv`, `os.Environ`, `process.env`, `Platform.environment` | `libs/outside/{go,next,flutter}` の `Getenv` / `env`（go で名前を探すのは `Env.Names`、値は名前を選んで `Env.Lookup`。値の一覧は持たない。test の入口で前の値を見るだけなら `Env.LookupUntracked`） |
 | **乱数・ID 生成** | `math/rand`, `crypto/rand`, `Math.random()`, `randomUUID()`, `Random()` | `libs/outside/{go,next,angular,flutter}` の `IdGen` (`NewID` / `newId`)。暗号の byte 列 (鍵・nonce・token) は go の `Random` |
 | **外部プロセス実行** | `exec.Command`, `child_process`, `Process.run`, `syscall.Kill(pid, sig)`（signal を送る）, `syscall.Setpriority`（優先度） | `libs/outside/{go,next,flutter}` の `Cmd` / `exec` / `process`（signal は go の `Proc.Signal`・`Proc.SignalGroup`、優先度は `Proc.SetNice`・`Proc.SetNiceGroup`） |
 | **マシン・プロセス情報** | `os.Getpid`, `os.Getuid`, `os/user`（`user.Current`・`user.LookupId`・`user.LookupGroupId`）, `os.Hostname`, `os.UserHomeDir`, `process.cwd`, `__dirname`, `syscall.Kill(pid, 0)`（生死の確かめ）, `filepath.EvalSymlinks` | `libs/outside/go` の `Sys`（生死は `PidAlive`、symlink を解いた実体の path は `EvalSymlinks`、user・group の名前は `UserNameOf`・`GroupNameOf`。他言語では仮想固定値を使用） |

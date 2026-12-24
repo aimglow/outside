@@ -240,6 +240,13 @@ func (e limitEnv) Lookup(name string) (string, bool) {
 	return e.inner.Lookup(name)
 }
 
+func (e limitEnv) LookupUntracked(name string) (string, bool) {
+	if !e.names[name] {
+		return "", false
+	}
+	return e.inner.LookupUntracked(name)
+}
+
 // Names は 宣言した名前のうち 在る物だけを返す。
 func (e limitEnv) Names() []string {
 	var names []string

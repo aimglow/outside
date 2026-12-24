@@ -137,10 +137,12 @@ ports:
         Advance・Sleep で期限を過ぎた Timer・Ticker・After を 期限の順に発火する (channel に その期限の時刻を送る)。Ticker は 過ぎた回数だけ発火を試みる。
     - name: Env
       does: 環境変数を名前で読む。この process の環境変数を名前で置く・外す。
-      methods: [Lookup, Names, Set, Unset]
+      methods: [Lookup, LookupUntracked, Names, Set, Unset]
       rule: >
         Names() は 今 在る環境変数の名前を 名前の順で返す (名前を前もって知らない物を前方一致で探す時に使う)。= の無い物と 使えない名前は 載せない。
         値を並べた一覧 (Environ) は持たない (秘密の値が まとめて log や鍵へ流れる形を作らない。値は 名前を選んで Lookup で引く)。RunTool の Env の Names は 宣言に在る名前だけ (宣言した名前だけを読ませる絞りを迂回させない)。
+        LookupUntracked(name) は Lookup と同じ値を返すが 読んだ事を go の test の入力の記録 (go test が cache の鍵に使う) に残さない。結果が その値に依らない読み (test の入口で HOME 等を置き換えるために前の値を見る) だけに使う (依る読みに使うと 値が変わっても 古い合格が残る)。
+        一覧でなく 名前を選んで引く形にする (上の決めと 宣言の絞りが そのまま効く)。宣言に無い名前は 無い と返す。
         子 process は Proc が 親の環境から Cmd.Unset を外し Cmd.Env を足して受ける
         (子へ渡す環境を組み替える時は 外す名前を Cmd.Unset へ・足す物を Cmd.Env へ渡す)。
         Set(name, value) は この process の環境変数を置き 以後の Lookup と 以後に起こす子 process に効く。Unset(name) は 外す (無い名前も 誤りでない)。
@@ -183,6 +185,8 @@ ports:
         Symlink(target, link) は 根の中の link に target (文字列のまま) を指す symlink を作る。link に symlink が在れば 貼り替える (一時の名前で作ってから付け替える = 途中で link が無い時を作らない)。
         link が file か dir なら 誤り。link の親の dir が無ければ 誤り。根の外を指す target も 作るだけなら誤りにしない (辿る時に 根の外は誤り)。
         Readlink(link) は 記録した target を返す。symlink でなければ 誤り。
+        根の確かめ: NewFS 等は root を開かずに Stat で見る = root も その親も 読む権限は要らず 辿れれば足りる。symlink は 先を見る。中を触る時に 初めて root を開く (root を読めなければ その時に誤り)。
+        無い = fs.ErrNotExist / 辿る権限が無い = fs.ErrPermission / root か その途中が dir でない = syscall.ENOTDIR に当たる誤り。絶対 path の dir が在るかだけを見る時は これを使う (別の口は持たない)。
         権限: FS は 作る時に 自分が作る file と dir の権限を決める。既定 (NewFS) = file 0644・dir 0755。秘密を置く FS (NewPrivateFS) = file 0600・dir 0700 (同じ機体の他の user に読ませない)。
         読み取り専用の file を置く FS (NewReadOnlyFS) = file 0444・dir 0755 (完了の印など 一度書いたら上書きさせない物)。
         実行 file を置く FS (NewExecFS) = file 0755・dir 0755 (test が PATH や差込点に置く 偽の program の script 等)。持ち主の書く bit が無い 既に在る file への WriteFile・AppendFile・OverwriteAt は fs.ErrPermission (real は OS が止める。mock も同じ誤り。どの作り方の FS から書いても同じ)。
