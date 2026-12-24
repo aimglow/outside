@@ -22,6 +22,7 @@ var designPorts = map[string][]string{
 	"Random":     {"Read"},
 	"StopSignal": {"Watch", "WatchWithHangup"},
 	"Session":    {"Detach"},
+	"ProcTable":  {"List", "Cwds", "EnvOf"},
 }
 
 func sorted(names []string) []string {
@@ -83,4 +84,6 @@ var (
 	_ outside.SysInfo = (*outsidemock.SysInfo)(nil)
 	_ outside.IdGen   = (*outsidemock.IdGen)(nil)
 	_ outside.Random  = (*outsidemock.Random)(nil)
+
+	_ outside.ProcTable = (*outsidemock.ProcTable)(nil)
 )

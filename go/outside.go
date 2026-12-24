@@ -433,4 +433,5 @@ type Set struct {
 	Random     Random
 	StopSignal StopSignal
 	Session    Session
+	ProcTable  ProcTable
 }

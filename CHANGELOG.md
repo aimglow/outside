@@ -617,3 +617,19 @@ exit = 0 違反なし / 1 違反あり / 3 読めない (判定不能)。
   - 誤りが在っても 子が自分で終えていれば (StdinReader・writer の誤り等) その code = 0 もありうる。誤りを先に見る事は 変わらない。
 - mock: 同じ形にした。関数が 誤りと ExitCode 0 を一緒に返したら -1 になる (0 以外は そのまま)。
 - 利用する側がやる事: 誤りが在る時に `ExitCode == 0` を 起きなかった と読む code と、誤りの時の ExitCode を 0 と比べる test が在れば -1 に直す。outside.Proc を自前で実装している型も 同じ値を返す。
+
+## go/v0.43.0 (2026-12-25)
+
+- go: 口 `ProcTable` を足した (`Set`・`Base` の field、`NewProcTable()`)。この機体で動いている process を読む。何も送らない。ccark の seat (10518-mobile-hold-decl) の頼み。
+  - `List() ([]ProcInfo, error)`: 番号・親・group・session・実効 uid・始まった時刻 (μs)・CPU 時間・終わったが待たれていないか・実行 file の名。1 件の一部だけ読めない時は `Reading` の欄の `Get()` が 訳を返す。
+  - `Cwds(ids []ProcID) ([]Reading[string], error)`: 今の作業 dir を まとめて読む。
+  - `EnvOf(id ProcID, names ...string) (map[string]string, error)`: 起きた時の環境変数のうち 名指した名だけ。OS が見せない process は `ErrEnvHidden`。
+  - `ProcID` = 番号と 始まった時刻の組。Cwds・EnvOf は 読む前と後で 同じ process かを確かめ、違えば os.ErrProcessDone。
+  - real は darwin だけ。他の OS は errors.ErrUnsupported。
+- mock: `outsidemock.ProcTable` (`NewProcTable(entries...)`・`SetProcs`・`OnRead`・`SetListErr`)。
+- 利用する側がやる事: 無い (前からの口は 変わらない)。
+
+## docs/v0.24.0 (2026-12-25)
+
+- docs: 他の process の様子を読む物 (`ps`・`lsof`・sysctl) の受け先を go の `ProcTable` に決めた (app-rules.md §2)。
+- 利用する側がやる事: `./scripts/sync-outside.sh docs docs/v0.24.0` で写しを替える。口は go/v0.43.0 から在る。

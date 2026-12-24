@@ -1490,6 +1490,7 @@ func RunTool(declPath string, fn func(Set) error) error {
 		Random:     NewRandom(),
 		StopSignal: NewStopSignal(),
 		Session:    NewSession(),
+		ProcTable:  NewProcTable(),
 		Worktree:   worktree,
 		Workdir: func(r string) (Workdir, error) {
 			if !filepath.IsAbs(r) {

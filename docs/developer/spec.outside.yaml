@@ -428,6 +428,19 @@ cases:
       自分と 居る番号は true、居ない番号は false で 誤り無し、範囲の外の番号は 誤り。EPERM は 居る、ESRCH は 居ない、他は 誤り。
       mock: UnknownPids は 誤り、AlivePids が nil なら 自分の外は 誤り、空の slice なら 居ない。SetPidAlive の後は その値。
 
+  - id: TC-OUT-PROCTABLE
+    requirement: REQ-OUT-CONTRACT
+    behavior: ProcTable は 動いている process の一覧・作業 dir・名指した環境変数を返し、終わった・権限が無い・OS が見せない・測れない を分ける。
+    input: >
+      real と mock に同じ組 = 走っている process (real は test が 新しい session・決めた作業 dir と環境で起こした子) / 番号が同じで 始まった時刻が違う組 / Start が zero・番号が 0・負・32 bit を越える / 名が 無し・空・= や NUL を含む / 在る名・空の値・無い名。
+      real (darwin) = 名が 16 byte を越える実行 file / 止めたが待たれていない子 / 待ち終えた子 / 先頭の引数が空の文字の子 / 環境が空の子 / OS 付属の program / process 1 (root でない時) / この process の CPU 時間と getrusage。
+      real の中 = 読む間に消えた・番号が使い回された process の表 / 刻みの換算 / procargs の並び (空の引数・path の長さ・途中で切れる・見せない)。
+      mock = Exited / 読みと読みの間の入れ替わり (OnRead) / EnvErr / SetListErr / 渡していない欄 / 有り得ない組。Reading の zero 値。
+    expect: >
+      親・group・session・user・名・作業 dir・始まった時刻が 起こした子と合う。組の違う物と 終わった子は os.ErrProcessDone。番号と名の誤りは fs.ErrInvalid。
+      EnvOf は 名指した名だけ・無い名は map に無い・空の値は 在る・他の値は 誤りの文にも記録にも出ない。環境が空の子は 空の map、OS 付属の program は ErrEnvHidden、process 1 は fs.ErrPermission。
+      待たれていない子は Exited で SID・CPU は os.ErrProcessDone。待ち終えた子は 一覧に居ない。CPU は getrusage と 20ms の内。渡していない欄と zero 値は 誤り。
+
   - id: TC-OUT-SYSINFO-ACCOUNTNAME
     requirement: REQ-OUT-CONTRACT
     behavior: UserNameOf・GroupNameOf は 番号の名前を 在る・無い・引けない に分けて返す。

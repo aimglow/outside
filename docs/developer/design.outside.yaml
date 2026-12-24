@@ -316,6 +316,25 @@ ports:
         新しい session (setsid) は 作らない: process group の頭の process (shell や tmux の pane から起こした command) では setsid が EPERM で失敗するため。
         端末が消えた時に届く SIGHUP を無視し 端末の fd を持たなければ 仕事は続く。新しい session で 子を起こすのは Proc.Start。unix でない OS では 誤り。
       mock: Detach は path を記録し (Detaches で読める) out の path の file を 無ければ作り nil を返す (process は変えない)。path の誤りは real と同じ。
+    - name: ProcTable
+      does: この機体で動いている process を読む (一覧・作業 dir・起きた時の環境変数)。何も送らず 何も変えない。
+      methods: [List, Cwds, EnvOf]
+      rule: >
+        process は ProcID = 番号と 始まった時刻の組で指す (番号は 使い回される ∴ 組が同じ物だけが 同じ process)。Start は OS が持つ値を UTC で返す (darwin は μs まで)。
+        List は 番号の昇順。kernel 自身 (0) は 入れない。一覧を読めない・表の形が知っている物と違う (この process が居ない等) は 誤り (0 件で黙らない)。
+        表から読む PPID・PGID・UID (実効 uid)・Exited (終わったが 待たれていない = zombie) は いつも在る。1 件ずつ尋ねる SID・CPU (子の分を含まない)・Name は Reading = 読めた値か 読めなかった訳。
+        Reading の zero 値は 誤り (0 や空を 読めた値と読ませない)。訳は errors.Is で分ける: 終わった = os.ErrProcessDone / 権限が無い = fs.ErrPermission / 他は 測れない。
+        1 件ずつ尋ねた後に 表を読み直し、番号と始まった時刻の組が もう居ない process の SID・CPU は 捨てる (別の process の値を混ぜない)。
+        Name は 実行 file の名 (dir を含まない)。kernel の表の名は 16 byte で切れる ∴ 切れうる時だけ 実行 file の path の末尾で補い、補えなければ 読めない。
+        Cwds(ids) は 渡した順に 同じ数だけ返す。EnvOf(id, names...) は 名指した名の物だけを返し 無い名は map に入れない。他の名と値は 戻り値にも誤りの文にも出さない。
+        Cwds・EnvOf は 読む前と後で 組が同じ事を口の中で確かめる。居ない・終わった (zombie を含む)・番号が別の process に渡った は 全て os.ErrProcessDone。
+        ErrEnvHidden = OS が環境を見せない (darwin の OS 付属の binary)。名が無い とは分ける: 見せる process は 環境が 0 件でも kernel が足した文字列が後ろに在る。
+        番号の誤り・Start が zero・名の誤り (空・= か NUL を含む・1 つも無い) は fs.ErrInvalid で 何も読まない。
+        real は darwin だけ (sysctl と proc_info を直に呼ぶ。program を起こさない)。他の OS は errors.ErrUnsupported。
+      mock: >
+        渡した process の組 (ProcEntry = 様子・作業 dir・環境) で答える。SetProcs で 丸ごと置き換え、OnRead の関数を 読みのたびに 答える前に呼ぶ (読みと読みの間の入れ替わりを表す)。
+        渡していない SID・CPU・Name・Cwd・Env は 誤り。Exited の process の SID・CPU・作業 dir・環境は os.ErrProcessDone。組が空・同じ番号が 2 つ・Start が無い は 誤り。
+        EnvErr で ErrEnvHidden 等を、SetListErr で 一覧の誤りを表す。番号と名の誤りは real と同じ。記録に 環境変数の値を残さない。
     - name: IdGen
       does: 新しい ID を返す。
       methods: [NewID]
