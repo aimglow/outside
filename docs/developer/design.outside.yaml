@@ -197,8 +197,11 @@ ports:
         実行 file を置く FS (NewExecFS) = file 0755・dir 0755 (test が PATH や差込点に置く 偽の program の script 等)。持ち主の書く bit が無い 既に在る file への WriteFile・AppendFile・OverwriteAt は fs.ErrPermission (real は OS が止める。mock も同じ誤り。どの作り方の FS から書いても同じ)。
         呼び出しごとに権限を渡す口は持たない (渡し忘れで秘密が 0644 で書かれる形を作らない)。既に在る file を WriteFile・AppendFile・OverwriteAt しても 権限は変えない。
         Stat・Lstat の FileInfo.Mode は 権限の bit (fs.FileMode の Perm)。
-        FileInfo.ModTime は file の最終更新時刻 (書けば その時の時刻・Rename は保つ)。dir と Lstat が見た symlink は 零の時刻 (dir の時刻は 中の出入りで動くので 持たない)。
+        FileInfo.ModTime は file の最終更新時刻 (書けば その時の時刻・Rename は保つ)。dir と Lstat が見た symlink は 零の時刻 (dir の時刻は 中の出入りで動く別の意味の値 = EntriesTime)。
         Stat は 辿った先の file の時刻。IOFS の ModTime も 同じ値。
+        FileInfo.EntriesTime は dir の直下の entry が最後に出入りした時刻 (OS の dir の更新時刻を その細かさのまま)。作る・消す・名を替える・移すで動き 中の file の中身の書き換えと 孫の出入りと dir 自身の Rename では動かない。
+        作って消した file・名を替えて戻した file は file の側に跡が残らず ここにだけ残る (test が走る間に木が動いたかを 子を起こさずに確かめる口)。Stat は 辿った先の dir、Lstat は dir 自身。file と symlink は 零の時刻。IOFS は渡さない。
+        OS が 1970 年以前を返す dir は 零の時刻 = 測れない (古い時刻のまま返すと 動いていない と読まれる)。値は file system の刻みに切り捨てられ 実際の出入りより前に出る (APFS は ns、HFS+ は 1 秒、FAT は 2 秒) ∴ 比べる側が 刻みの幅を見る。
         FileInfo.BirthTime は file・dir の作成時刻 (dir の古さを測る口)。中への書き込み・中の出入り・Rename で動かず 消して作り直せば新しい。Stat は 辿った先、Lstat は symlink 自身。
         読むのは darwin (stat の birthtime) だけ。他の OS と 作成時刻を持たない file system (devfs 等。OS が 0 を返す) は 零の時刻 = 測れない (ModTime で埋めない。呼び手は IsZero を 古いとも新しいとも読まない)。
         darwin は 更新時刻を 作成時刻より前へ直されると (touch -t・tar の展開) 作成時刻も そこまで下げ その後 更新時刻が進んでも戻さない = 実の作成より古く出る事がある。IOFS は 作成時刻を持たない。
@@ -210,6 +213,8 @@ ports:
         symlink を辿る操作 (ReadFile・Stat・Open 等) は 根の中に解ける target だけを辿る (real は os.Root、mock は 同じ規則で memory の木を辿る)。
       mock: >
         memory の上の木。作った file と dir の権限を FS の作り方 (既定 か private) に従って記録し Stat・Lstat の Mode で返す。
+        EntriesTime は 直下の出入りで WithClock の clock の今になる (clock が無ければ 零の時刻)。NewFS の木の dir は 出入りが在るまで 零の時刻 = 置き忘れた test は 測れない へ落ちる。SetEntriesTime(path, t) が dir に置く (symlink は辿る)。
+        MkdirAll・WriteFile 等は 途中が file か symlink なら 何も作らずに誤り (real と同じ)。
         BirthTime は 置くまで 零の時刻 (WithClock の clock でも埋めない = 置き忘れた test は 測れない へ落ちる)。SetBirthTime(path, t) が file と dir に (symlink は辿る)、SetLinkBirthTime(path, t) が symlink 自身に置く。
         置いた値は 書き込み・SetModTime・clock の進みで動かず Rename に付いて動き 消して作り直した path では 零に戻る。
         Owner は 置くまで Known = false。SetOwner(path, owner) が file と dir に (symlink は辿る)、SetLinkOwner(path, owner) が symlink 自身に置く。動き方は BirthTime と同じ (書き込みで動かず Rename に付き 作り直した path では Known = false に戻る)。

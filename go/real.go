@@ -300,9 +300,17 @@ func (f realFS) Stat(p string) (FileInfo, error) {
 		return FileInfo{}, err
 	}
 	if info.IsDir() {
-		return FileInfo{Name: path.Base(c), IsDir: true, Mode: info.Mode().Perm(), BirthTime: birthTime(info), Owner: fileOwner(info), ID: fileID(info)}, nil
+		return FileInfo{Name: path.Base(c), IsDir: true, Mode: info.Mode().Perm(), EntriesTime: entriesTime(info), BirthTime: birthTime(info), Owner: fileOwner(info), ID: fileID(info)}, nil
 	}
 	return FileInfo{Name: path.Base(c), Size: info.Size(), Mode: info.Mode().Perm(), ModTime: info.ModTime(), BirthTime: birthTime(info), Owner: fileOwner(info), ID: fileID(info)}, nil
+}
+
+// entriesTime は dir の更新時刻。1970 年以前は dir の時刻を持たない file system の値と読み 零の時刻 (測れない) にする。
+func entriesTime(info fs.FileInfo) time.Time {
+	if t := info.ModTime(); t.Unix() > 0 {
+		return t
+	}
+	return time.Time{}
 }
 
 func (f realFS) Remove(p string) error {
@@ -528,7 +536,7 @@ func (f realFS) Lstat(p string) (FileInfo, error) {
 		// symlink の権限の bit は OS ごとに違い 使われない ∴ 0。
 		return FileInfo{Name: path.Base(c), IsSymlink: true, BirthTime: birthTime(info), Owner: fileOwner(info), ID: fileID(info)}, nil
 	case info.IsDir():
-		return FileInfo{Name: path.Base(c), IsDir: true, Mode: info.Mode().Perm(), BirthTime: birthTime(info), Owner: fileOwner(info), ID: fileID(info)}, nil
+		return FileInfo{Name: path.Base(c), IsDir: true, Mode: info.Mode().Perm(), EntriesTime: entriesTime(info), BirthTime: birthTime(info), Owner: fileOwner(info), ID: fileID(info)}, nil
 	}
 	return FileInfo{Name: path.Base(c), Size: info.Size(), Mode: info.Mode().Perm(), ModTime: info.ModTime(), BirthTime: birthTime(info), Owner: fileOwner(info), ID: fileID(info)}, nil
 }

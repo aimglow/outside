@@ -7,6 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"path"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -64,7 +65,7 @@ type node struct {
 	target string
 	// perm は file と dir の権限 (symlink は 0)。
 	perm fs.FileMode
-	// mtime は file の最終更新時刻 (dir と symlink は 零の時刻)。clock が在れば 書いた時に その今、無ければ 零の時刻。
+	// mtime は file なら ModTime、dir なら EntriesTime (symlink は 零の時刻)。clock が在れば 書いた時・直下の出入りの時に その今、無ければ 零の時刻。
 	mtime time.Time
 	// birth は SetBirthTime・SetLinkBirthTime で、owner は SetOwner・SetLinkOwner で置いた値 (置いていなければ 零の時刻 と Known = false)。
 	birth time.Time
@@ -74,10 +75,16 @@ type node struct {
 
 // info は name という名前で見た n の FileInfo。
 func (n *node) info(name string) outside.FileInfo {
-	return outside.FileInfo{
+	i := outside.FileInfo{
 		Name: name, Size: int64(len(n.data)), IsDir: n.kind == kindDir, IsSymlink: n.kind == kindLink,
-		Mode: n.perm, ModTime: n.mtime, BirthTime: n.birth, Owner: n.owner, ID: n.id,
+		Mode: n.perm, BirthTime: n.birth, Owner: n.owner, ID: n.id,
 	}
+	if i.IsDir {
+		i.EntriesTime = n.mtime
+	} else {
+		i.ModTime = n.mtime
+	}
+	return i
 }
 
 // is は path r に kind の実体が在るかを返す。
@@ -116,7 +123,7 @@ func (f *FS) SetID(p string, id outside.FileID) error {
 	return nil
 }
 
-// WithClock は 書いた file の ModTime を clock の今にする (無ければ 零の時刻)。同じ木の View も 同じ clock を使う。f を返す。
+// WithClock は 書いた file の ModTime と 直下に出入りの在った dir の EntriesTime を clock の今にする (無ければ 零の時刻)。同じ木の View も 同じ clock を使う。f を返す。
 func (f *FS) WithClock(c outside.Clock) *FS {
 	f.st.mu.Lock()
 	defer f.st.mu.Unlock()
@@ -141,6 +148,23 @@ func (f *FS) SetModTime(p string, t time.Time) error {
 	}
 	f.st.nodes[r].mtime = t
 	return nil
+}
+
+// SetEntriesTime は dir p の EntriesTime を t にする (test が 前から動いていない dir を宣言する。symlink は辿る。零の時刻で 測れない に戻す)。dir でなければ 誤り。
+// 置いた値は 直下の出入りで clock の今へ動き (clock が無ければ 零の時刻)、dir 自身の Rename では動かない。NewFS の木の dir は 置くか 出入りが在るまで 零の時刻。
+func (f *FS) SetEntriesTime(p string, t time.Time) error {
+	var notDir error
+	err := f.declare("setentriestime", p, false, func(n *node) {
+		if n.kind != kindDir {
+			notDir = pathErr("setentriestime", p, errors.New("dir ではない"))
+			return
+		}
+		n.mtime = t
+	})
+	if err != nil {
+		return err
+	}
+	return notDir
 }
 
 // SetBirthTime は file か dir の p の BirthTime を t にする (test が 古い dir を宣言する。symlink は辿る。零の時刻で 測れない に戻す)。
@@ -190,12 +214,18 @@ func (f *FS) declare(op, p string, link bool, put func(n *node)) error {
 	return nil
 }
 
-// touch は file n の ModTime を 今にする (clock が無ければ 零の時刻)。
+// touch は file n の ModTime・dir n の EntriesTime を 今にする (clock が無ければ 零の時刻)。
 func (f *FS) touch(n *node) {
 	n.mtime = time.Time{}
 	if f.st.clock != nil {
 		n.mtime = f.st.clock.Now()
 	}
+}
+
+// attach は path r に n を置き 親の dir の EntriesTime を動かす。親は 在る事。
+func (f *FS) attach(r string, n *node) {
+	f.st.nodes[r] = n
+	f.touch(f.st.nodes[path.Dir(r)])
 }
 
 // NewFS は tree から FS を作る。作る file は 0644・dir は 0755 (tree で宣言した物も同じ)。
@@ -265,17 +295,23 @@ func newFS(tree Tree, filePerm, dirPerm fs.FileMode) (*FS, error) {
 	return f, nil
 }
 
-// mkdirAll は p と その親を dir にする。途中が file なら 誤り。
+// mkdirAll は p と その親を dir にする。途中が file か symlink なら 何も作らずに 誤り。
 func (f *FS) mkdirAll(p string) error {
+	var missing []string
 	for d := p; d != "."; d = path.Dir(d) {
 		switch n := f.st.nodes[d]; {
 		case n == nil:
-			f.st.nodes[d] = newNode(kindDir, f.dirPerm)
+			missing = append(missing, d)
 		case n.kind == kindFile:
 			return pathErr("mkdir", d, errors.New("file が在る"))
 		case n.kind == kindLink:
 			return pathErr("mkdir", d, errors.New("symlink が在る"))
 		}
+	}
+	for _, d := range slices.Backward(missing) {
+		n := newNode(kindDir, f.dirPerm)
+		f.touch(n)
+		f.attach(d, n)
 	}
 	return nil
 }
@@ -291,7 +327,7 @@ func (f *FS) put(p string, data []byte) error {
 	n := newNode(kindFile, f.filePerm)
 	n.data = append([]byte(nil), data...)
 	f.touch(n)
-	f.st.nodes[p] = n
+	f.attach(p, n)
 	return nil
 }
 
@@ -342,7 +378,7 @@ func (f *FS) write(op, c string, data []byte, appendMode bool) error {
 	}
 	if n == nil {
 		n = newNode(kindFile, f.filePerm)
-		f.st.nodes[r] = n
+		f.attach(r, n)
 	}
 	var out []byte
 	if appendMode {
@@ -507,6 +543,7 @@ func (f *FS) Remove(p string) error {
 		return pathErr("remove", c, errors.New("dir が空ではない"))
 	}
 	delete(f.st.nodes, r)
+	f.touch(f.st.nodes[path.Dir(r)])
 	return nil
 }
 
@@ -815,6 +852,8 @@ func (f *FS) rename(from, to string, sync bool) error {
 	for name, n := range moved {
 		f.st.nodes[name] = n
 	}
+	f.touch(f.st.nodes[path.Dir(rf)])
+	f.touch(f.st.nodes[parent])
 	return synced()
 }
 
@@ -856,7 +895,7 @@ func (f *FS) Link(from, to string) error {
 	if !f.st.is(parent, kindDir) {
 		return linkErr(cf, ct, fs.ErrNotExist)
 	}
-	f.st.nodes[rt] = src
+	f.attach(rt, src)
 	return f.syncErr("link", ct, rt)
 }
 
@@ -883,11 +922,15 @@ func (f *FS) RemoveAll(p string) error {
 	if r == "." {
 		return pathErr("removeall", c, errors.New("根は消せない"))
 	}
+	if f.st.nodes[r] == nil {
+		return nil
+	}
 	for name := range f.st.nodes {
 		if rule.Within(name, r) {
 			delete(f.st.nodes, name)
 		}
 	}
+	f.touch(f.st.nodes[path.Dir(r)])
 	return nil
 }
 
@@ -926,7 +969,7 @@ func (f *FS) Symlink(target, link string) error {
 	}
 	n := newNode(kindLink, 0)
 	n.target = target
-	f.st.nodes[r] = n
+	f.attach(r, n)
 	return nil
 }
 

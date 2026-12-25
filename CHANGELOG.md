@@ -633,3 +633,13 @@ exit = 0 違反なし / 1 違反あり / 3 読めない (判定不能)。
 
 - docs: 他の process の様子を読む物 (`ps`・`lsof`・sysctl) の受け先を go の `ProcTable` に決めた (app-rules.md §2)。
 - 利用する側がやる事: `./scripts/sync-outside.sh docs docs/v0.24.0` で写しを替える。口は go/v0.43.0 から在る。
+
+## go/v0.44.0 (2026-12-25)
+
+- go: FileInfo に `EntriesTime time.Time` を足した。dir の直下の entry が最後に出入りした時刻 (OS の dir の更新時刻)。ccark #10645 の頼み。
+  - 作る・消す・名を替える・移すで動く。中の file の中身の書き換え・孫の出入り・dir 自身の Rename では動かない。Stat は 辿った先の dir、Lstat は dir 自身。file と symlink は 零の時刻。ModTime の意味は変わらない。
+  - dir の零の時刻 (`IsZero`) = 測れない (OS が 1970 年以前を返す)。動いていない と読まない。
+  - 値は file system の刻みに切り捨てられ 実際の出入りより前に出る (APFS は ns、HFS+ は 1 秒、FAT は 2 秒)。touch 等で過去へ直されると 出入りの跡は残らない。
+- mock: 直下の出入りで WithClock の clock の今になる (clock が無ければ 零の時刻)。`SetEntriesTime(path, t)` で dir に置く。NewFS の木の dir は 置くか 出入りが在るまで 零の時刻。
+- mock: 直した。途中が file の `MkdirAll`・`WriteFile` 等が 誤りを返したのに その先の dir を木に残していた。何も残さない (real と同じ)。
+- 利用する側がやる事: 無い。FileInfo を 丸ごと比べる test は dir の EntriesTime が違いうる。FileInfo を field 名なしで組み立てている所は 1 つ足す。

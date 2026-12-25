@@ -97,8 +97,13 @@ type FileInfo struct {
 	// Mode は 権限の bit (fs.FileMode の Perm の範囲)。Lstat が見た symlink は 0。
 	Mode fs.FileMode
 	// ModTime は file の最終更新時刻 (書けば その時の時刻)。dir と Lstat が見た symlink は 零の時刻
-	// (dir の時刻は 中の出入りで動くので 持たない)。Stat は 辿った先の file の時刻。
+	// (dir の時刻は 中の出入りで動く別の意味の値 = EntriesTime)。Stat は 辿った先の file の時刻。
 	ModTime time.Time
+	// EntriesTime は dir の直下の entry が 最後に出入りした時刻 (作る・消す・名を替える・移す。OS の dir の更新時刻を その細かさのまま)。
+	// 中の file の中身の書き換えと 孫の出入りでは 動かない。Stat は 辿った先の dir、Lstat は dir 自身。file と Lstat が見た symlink は 零の時刻。
+	// dir の零の時刻 (IsZero) は 測れない: dir の時刻を持たない file system (OS が 1970 年以前を返す)。動いていないとは 読まない。
+	// file system の刻みに切り捨てた値 = 実際の出入りより前に出る (APFS は ns、HFS+ は 1 秒、FAT は 2 秒)。touch 等で 過去へ直されると 出入りの跡は残らない。
+	EntriesTime time.Time
 	// BirthTime は file・dir の作成時刻。中への書き込みと 中の出入りと Rename で 動かない (dir の古さは これで測る)。
 	// Stat は 辿った先、Lstat は symlink 自身の作成時刻。消して作り直せば 新しい時刻。
 	// 零の時刻 (IsZero) は 測れない: darwin の外の OS と 作成時刻を持たない file system。古いとも新しいとも言わない (ModTime で埋めない)。

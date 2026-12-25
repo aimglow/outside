@@ -91,6 +91,25 @@ cases:
       mock は 書いた時の clock の今、Advance の後の AppendFile で 動いた今、SetModTime の値、Rename で保つ、clock 無しは 零の時刻。
       両方で dir と symlink の Lstat は 零の時刻、symlink の Stat は 先の file の時刻、IOFS の ModTime は Stat と同じ。
 
+  - id: TC-OUT-FS-ENTRIESTIME
+    requirement: REQ-OUT-CONTRACT
+    behavior: >
+      FileInfo.EntriesTime は dir の直下の entry が最後に出入りした時刻。中の file の中身の書き換え・孫の出入り・dir 自身の Rename・誤りで終わった操作では動かない。Stat は 辿った先、Lstat は dir 自身。
+      file と symlink は 零の時刻。測れない時 (OS が 1970 年以前を返す dir・clock の無い mock) も 零の時刻。
+    input: >
+      real と mock で同じ表: dir の時刻を 2001 年 (ns の端数付き) に置いてから 1 つの操作 = 読む・在る file を書く・作る (WriteFile・AppendFile・CreateExclusive・TryLock・MkdirAll・symlink の dir を通す)・消す・作って消す・RemoveAll・
+      Rename (名替え・戻す・同じ名・同じ実体・別の dir・在る file の上・dir ごと)・Link・Symlink (新しく・貼り替え)・それぞれの誤り。
+      real = os.Chtimes で 1970 年の前後にした dir。mock = NewFS の木の dir / clock を外す / 同じ木の View / fsync だけ失敗した RenameSync / 無い path・file・根の外への SetEntriesTime
+    expect: >
+      動いた dir の組が 表と一致し 動いた値は 操作の時刻 (real は file system の刻みの 2 秒の幅、mock は clock の今)、動かない dir は 置いた値を ns まで そのまま返す。
+      1970 年以前は 零の時刻。mock の 置く前と clock の無い出入りの後は 零の時刻。無い path は fs.ErrNotExist、file への SetEntriesTime は 誤りで file の ModTime を変えない。
+
+  - id: TC-OUT-FS-MKDIR-FAIL
+    requirement: REQ-OUT-CONTRACT
+    behavior: 途中が file の MkdirAll・WriteFile は 誤りで その先の名前を 1 つも残さない。
+    input: real と mock で file f を置き MkdirAll f/x/y と WriteFile f/q/z
+    expect: 両方とも誤り。f の下のどの path の Stat も 誤り。
+
   - id: TC-OUT-FS-BIRTHTIME
     requirement: REQ-OUT-CONTRACT
     behavior: >
