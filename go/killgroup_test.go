@@ -14,7 +14,10 @@ import (
 // TC-OUT-PROC-KILLGROUP (mock): ctx を受ける関数を宣言でき ctx が 関数の前か後に終わっていれば Killed = true と ctx の誤り。
 // Cmds() に KillGroup・KillGrace が残る。実の process・実時間を使わない。(real は killgroup_unix_test.go)
 func TestProc_TC_OUT_PROC_KILLGROUP_Mock(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	waits := func(ctx context.Context, c outside.Cmd) (outside.Result, error) {
+		cancel() // 関数の中で切る (別の goroutine から切ると 関数の前に終わる事が在る)。
 		<-ctx.Done()
 		return outside.Result{Stdout: []byte("partial")}, nil
 	}
@@ -28,8 +31,6 @@ func TestProc_TC_OUT_PROC_KILLGROUP_Mock(t *testing.T) {
 	grace := 300 * time.Millisecond
 
 	// 関数の中で ctx が終わる (関数の後の確かめ)。
-	ctx, cancel := context.WithCancel(context.Background())
-	go func() { cancel() }()
 	res, err := p.Run(ctx, outside.Cmd{Name: "svc", Args: []string{"serve"}, KillGroup: true, KillGrace: grace})
 	if !res.Killed || !errors.Is(err, context.Canceled) || string(res.Stdout) != "partial" {
 		t.Errorf("関数の中で切った Run = %+v, %v", res, err)
